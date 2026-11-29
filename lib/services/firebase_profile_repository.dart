@@ -67,12 +67,13 @@ class FirebaseProfileRepository implements ProfileRepository {
     final current = FirebaseAuth.instance.currentUser;
     if (current?.uid != user.uid) throw StateError('La sesión cambió.');
     final token = await current!.getIdTokenResult();
-    final isTrainerClaim = token.claims?['trainer'] == true;
-    final isTrainerEmail = current.email?.toLowerCase().trim() == 'entrenador@gmail.com';
+    // H16: Role is determined solely by the Firebase Auth custom claim 'trainer'.
+    // Email-based role check removed: it granted UI access without server authorization.
+    final isTrainer = token.claims?['trainer'] == true;
     return AccountProfile(
       Profile.fromMap({...base!, ...private!}),
       onboarded: base!['onboarded'] == true,
-      trainer: isTrainerClaim || isTrainerEmail,
+      trainer: isTrainer,
     );
   }
 

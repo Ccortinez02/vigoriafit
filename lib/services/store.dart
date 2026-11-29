@@ -1139,6 +1139,11 @@ class AppStore extends ChangeNotifier {
     final uid = user.uid;
     final db = FirebaseFirestore.instance;
 
+    // H14: Drain any in-flight profile saves before wiping data to avoid
+    // a pending write recreating the profile document after deletion.
+    // Errors from pending saves are ignored; we're deleting regardless.
+    await _saveQueue.catchError((_) {});
+
     // 1. Salir del grupo si el usuario es miembro.
     if (_groupId != null) {
       try {
@@ -1154,7 +1159,8 @@ class AppStore extends ChangeNotifier {
     }
 
     // 2. Borrar colecciones privadas en lotes de máx. 400 ops (límite Firestore: 500).
-    for (final coll in ['food_records', 'water_records', 'workout_sessions']) {
+    // weight_history was added in H17; include it here for complete cleanup (H13).
+    for (final coll in ['food_records', 'water_records', 'workout_sessions', 'weight_history']) {
       var snap = await db
           .collection('users')
           .doc(uid)
