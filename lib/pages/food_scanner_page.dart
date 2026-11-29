@@ -36,8 +36,24 @@ class _EditableProposal {
     qtyCtrl.dispose();
   }
 
-  double get qty => double.tryParse(qtyCtrl.text) ?? proposal.estimatedQty;
+  double get qty {
+    final v = double.tryParse(qtyCtrl.text) ?? proposal.estimatedQty;
+    return v.isFinite && v > 0 ? v : proposal.estimatedQty;
+  }
   String get name => nameCtrl.text.trim();
+
+  /// Returns true if [newUnit] is dimensionally compatible with the reference
+  /// unit of this proposal. Units are grouped as:
+  ///   quantity: {'g', 'ml'}  (mass/volume, treated as interchangeable)
+  ///   count: {'unidad'}
+  bool isUnitCompatible(String newUnit) {
+    const quantityUnits = {'g', 'ml'};
+    const countUnits = {'unidad'};
+    final refUnit = proposal.estimatedUnit;
+    if (quantityUnits.contains(refUnit)) return quantityUnits.contains(newUnit);
+    if (countUnits.contains(refUnit)) return countUnits.contains(newUnit);
+    return newUnit == refUnit;
+  }
 
   double? get kcal {
     final q = qty;
@@ -107,6 +123,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
       final x = await _picker.pickImage(source: source, imageQuality: 70, maxWidth: 1024);
       if (x == null) return;
       final bytes = await x.readAsBytes();
+      if (!mounted) return;
       setState(() {
         _bytes = bytes;
         _lastError = null;
@@ -156,16 +173,21 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
   }
 
   Future<void> _save() async {
+    // Guard against double-tap: if already saving, do nothing.
+    if (_state == _ScanState.saving) return;
+    // Capture UID and proposals snapshot before any await (H12).
     final store = AppStore.instance;
+    final uid = store.currentUid ?? '';
+    final proposals = List<_EditableProposal>.from(_proposals);
     setState(() => _state = _ScanState.saving);
 
     final now = DateTime.now();
     final errors = <String>[];
 
-    for (final ep in _proposals) {
+    for (final ep in proposals) {
       if (ep.name.isEmpty) continue;
       final qty = ep.qty;
-      if (qty <= 0) continue;
+      if (!qty.isFinite || qty <= 0) continue;
 
       // Build FoodRecord from catalog or AI estimate
       FoodRecord record;
@@ -176,7 +198,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
         );
         record = FoodRecord(
           id:         ep.itemId,
-          uid:        store.currentUid ?? '',
+          uid:        uid,
           foodId:     cat.id,
           foodName:   ep.name,
           refQty:     cat.refQty,
@@ -203,7 +225,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
 
         record = FoodRecord(
           id:         ep.itemId,
-          uid:        store.currentUid ?? '',
+          uid:        uid,
           foodId:     'ai_${ep.itemId}',
           foodName:   ep.name,
           refQty:     refQty > 0 ? refQty : qty,
@@ -589,6 +611,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
               Expanded(
                 child: TextField(
                   controller: ep.nameCtrl,
+                  enabled: _state != _ScanState.saving,
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     labelText: 'Nombre',
@@ -615,6 +638,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
                 child: TextField(
                   controller: ep.qtyCtrl,
                   keyboardType: TextInputType.number,
+                  enabled: _state != _ScanState.saving,
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     labelText: 'Cantidad',
@@ -627,9 +651,34 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
               DropdownButton<String>(
                 value: ep.unit,
                 underline: const SizedBox(),
-                onChanged: (v) => setState(() => ep.unit = v!),
+                onChanged: _state == _ScanState.saving
+                    ? null
+                    : (v) {
+                        if (v == null) return;
+                        if (!ep.isUnitCompatible(v)) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'No se puede cambiar a "$v": unidad incompatible '
+                                'con la referencia "${ep.proposal.estimatedUnit}".',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        setState(() => ep.unit = v);
+                      },
                 items: ['g', 'ml', 'unidad']
-                    .map((u) => DropdownMenuItem(value: u, child: Text(u)))
+                    .map((u) => DropdownMenuItem(
+                          value: u,
+                          enabled: ep.isUnitCompatible(u),
+                          child: Text(
+                            u,
+                            style: ep.isUnitCompatible(u)
+                                ? null
+                                : TextStyle(color: AppColors.muted),
+                          ),
+                        ))
                     .toList(),
               ),
               const Spacer(),
