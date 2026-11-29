@@ -69,7 +69,7 @@ service cloud.firestore {
           && d.createdAt is timestamp
           && d.updatedAt is timestamp
           // H15: aiSource must be a short string when present (max 64 chars).
-          && (!d.keys().hasAny(['aiSource']) || (d.aiSource is string && d.aiSource.size() <= 64));
+          && (!d.keys().hasAny(['aiSource']) || text(d.aiSource, 64));
       }
       function validWaterRecord(d) {
         return d.keys().hasAll(['id','uid','ml','recordedAt','createdAt','updatedAt'])

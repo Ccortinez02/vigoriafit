@@ -264,6 +264,52 @@ test('S7/S8: aiSource válido y timestamps reales; ISO y acceso ajeno rechazados
   await assertFails(updateDoc(doc(db('alice'), path), {consumedAt: '2026-11-29T12:00:00Z', updatedAt: serverTimestamp()}));
 });
 
+test('H17: weight_history CRUD — owner solo, rango 20-500 kg', async () => {
+  await createUser();
+  const path = 'users/alice/weight_history/2026-11-29';
+  const validEntry = {kg: 72.5, date: serverTimestamp(), uid: 'alice'};
+  // Owner puede crear y leer
+  await assertSucceeds(setDoc(doc(db('alice'), path), validEntry));
+  await assertSucceeds(getDoc(doc(db('alice'), path)));
+  // Otra cuenta no puede leer ni escribir
+  await assertFails(getDoc(doc(db('bob'), path)));
+  await assertFails(setDoc(doc(db('bob'), path), {...validEntry, uid: 'bob'}));
+  // Validación de rango
+  await assertFails(setDoc(doc(db('alice'), path), {kg: 19, date: serverTimestamp(), uid: 'alice'}));
+  await assertFails(setDoc(doc(db('alice'), path), {kg: 501, date: serverTimestamp(), uid: 'alice'}));
+  // Límites permitidos
+  await assertSucceeds(setDoc(doc(db('alice'), path), {kg: 20, date: serverTimestamp(), uid: 'alice'}));
+  await assertSucceeds(setDoc(doc(db('alice'), path), {kg: 500, date: serverTimestamp(), uid: 'alice'}));
+  // Owner puede borrar
+  await assertSucceeds(deleteDoc(doc(db('alice'), path)));
+});
+
+test('H15: aiSource inválido es rechazado (tipo y tamaño)', async () => {
+  await createUser();
+  // Use separate IDs per case; each create uses FIXED_CREATED so immutability holds.
+  const mkRecord = (id, extra) => ({
+    id, uid: 'alice', foodId: 'f1', foodName: 'Manzana',
+    refQty: 100, refUnit: 'g', kcalRef: 52, proteinRef: 0.3, carbsRef: 14, fatRef: 0.2,
+    qty: 100, unit: 'g', meal: 0,
+    consumedAt: serverTimestamp(), createdAt: FIXED_CREATED, updatedAt: serverTimestamp(),
+    ...extra,
+  });
+  // aiSource numérico rechazado
+  await assertFails(setDoc(doc(db('alice'), 'users/alice/food_records/h15-num'),
+    mkRecord('h15-num', {aiSource: 123})));
+  // aiSource muy largo rechazado (>64 chars)
+  await assertFails(setDoc(doc(db('alice'), 'users/alice/food_records/h15-long'),
+    mkRecord('h15-long', {aiSource: 'x'.repeat(65)})));
+  // aiSource válido aceptado
+  await assertSucceeds(setDoc(doc(db('alice'), 'users/alice/food_records/h15-ok1'),
+    mkRecord('h15-ok1', {aiSource: 'AI estimate'})));
+  await assertSucceeds(setDoc(doc(db('alice'), 'users/alice/food_records/h15-ok2'),
+    mkRecord('h15-ok2', {aiSource: 'AI catalog match'})));
+  // Sin aiSource también válido
+  await assertSucceeds(setDoc(doc(db('alice'), 'users/alice/food_records/h15-ok3'),
+    mkRecord('h15-ok3', {})));
+});
+
 test('S8: startAt futuro se conserva y endAt inválido se rechaza', async () => {
   const assert = require('node:assert/strict');
   await createGroup();
