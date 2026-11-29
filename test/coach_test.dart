@@ -1,8 +1,57 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vigoriafit/services/ai_adapter.dart';
 import 'package:vigoriafit/services/coach_service.dart';
+import 'package:vigoriafit/services/store.dart';
+
+class CapturingAdapter extends MockAiAdapter {
+  String prompt = '';
+  final histories = <List<ChatMessage>>[];
+  @override
+  Future<String> chat(String systemPrompt, List<ChatMessage> history, String userMessage,
+      {String? requestId, Duration timeout = const Duration(seconds: 30)}) async {
+    prompt = systemPrompt;
+    histories.add(List.of(history));
+    return 'Respuesta sintética';
+  }
+}
 
 void main() {
+  test('historial real limitado y contexto dinámico sin nombre ni campos sensibles', () async {
+    final adapter = CapturingAdapter();
+    final service = CoachService(adapter);
+    final profile = AppStore.instance.profile;
+    final oldName = profile.name;
+    profile.name = 'QA_PRIVATE_NAME';
+    try {
+      for (var i = 0; i < 12; i++) { await service.send('Consulta $i'); }
+      expect(adapter.histories.every((h) => h.length <= 20), isTrue);
+      expect(adapter.histories.last.first.text, isNot('Consulta 0'));
+      expect(adapter.prompt, isNot(contains('QA_PRIVATE_NAME')));
+      for (final field in ['UID:', 'Email:', 'Condiciones:', 'Alergias:']) {
+        expect(adapter.prompt, isNot(contains(field)));
+      }
+      service.clearHistory();
+      await service.send('Nueva');
+      expect(adapter.histories.last, isEmpty);
+    } finally { profile.name = oldName; service.dispose(); }
+  });
+  test('dos solicitudes concurrentes descartan la primera respuesta', () async {
+    final service = CoachService(MockAiAdapter(delay: const Duration(milliseconds: 20)));
+    final first = service.send('Primera');
+    final second = service.send('Segunda');
+    expect((await first).text, isEmpty);
+    expect((await second).text, isNotEmpty);
+    service.dispose();
+  });
+
+  test('nueva conversación descarta la respuesta pendiente', () async {
+    final service = CoachService(MockAiAdapter(delay: const Duration(milliseconds: 20)));
+    final pending = service.send('Antes');
+    service.clearHistory();
+    expect((await pending).text, isEmpty);
+    service.dispose();
+  });
+
   group('CoachService systemPrompt', () {
     test('systemPrompt contiene defensa contra instrucciones de ignorar el rol', () {
       // La instrucción en el prompt es necesaria pero no suficiente —

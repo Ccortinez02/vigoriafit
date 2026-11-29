@@ -10,6 +10,17 @@ import 'package:vigoriafit/services/food_service.dart';
 void main() {
   FoodAnalysisResult parse(String raw) => parseAnalysisForTest(raw, 'test');
 
+  for (final raw in [
+    '{"items":[{"name":"X","qty":1e309,"unit":"g"}]}',
+    '{"items":[{"name":"X","qty":100,"unit":"g","kcal":1e309}]}',
+    '{"items":[{"name":" ","qty":100,"unit":"g"}]}',
+    '{"items":[{"name":"X","qty":100,"unit":"caja"}]}',
+  ]) {
+    test('parser rechaza propuesta no representable: $raw', () {
+      expect(() => parse(raw), throwsA(isA<AiException>().having((e) => e.kind, 'kind', AiError.invalidResponse)));
+    });
+  }
+
   group('Parseo de respuesta de imagen IA', () {
     test('JSON válido con 2 ítems retorna 2 proposals', () {
       const raw = '{"items":['

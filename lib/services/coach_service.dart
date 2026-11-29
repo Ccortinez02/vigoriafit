@@ -119,7 +119,10 @@ class CoachService {
     }
   }
 
-  void clearHistory() => _history.clear();
+  void clearHistory() {
+    _pendingRequestId = null;
+    _history.clear();
+  }
 
   void dispose() {
     _disposed = true;

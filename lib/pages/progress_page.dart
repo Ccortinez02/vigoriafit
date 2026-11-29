@@ -266,7 +266,7 @@ class _ProgressTabState extends State<ProgressTab> {
     final history = s
         .exerciseWeightHistory(exercise)
         .reversed
-        .where((e) => e.kg > 0)
+        .where((e) => e.kg.isFinite && e.kg > 0)
         .toList();
     if (history.length < 2) return _emptyChart();
     final spots = <FlSpot>[];
@@ -336,7 +336,7 @@ class _ProgressTabState extends State<ProgressTab> {
     final history = s
         .exerciseWeightHistory(exercise)
         .reversed
-        .where((e) => e.kg > 0)
+        .where((e) => e.kg.isFinite && e.kg > 0)
         .toList();
     final suggestion = ProgressionEngine.suggest(
       history,

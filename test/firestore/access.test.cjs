@@ -112,8 +112,10 @@ test('only group owner can create and update assignments; members can read',asyn
   await assertSucceeds(updateDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1'),{status:'inactive'}));
   // No puede cambiar otro campo en update
   await assertFails(updateDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1'),{daysPerWeek:5}));
-  // No puede borrar
-  await assertFails(deleteDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1')));
+  // S4-08/09: el propietario puede eliminar y purgar; terceros no.
+  await assertFails(deleteDoc(doc(db('alice'),'groups/g1/assignments/a1')));
+  await assertFails(deleteDoc(doc(db('other',{trainer:true}),'groups/g1/assignments/a1')));
+  await assertSucceeds(deleteDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1')));
 });
 test('assignment validation rejects missing or out-of-range fields',async()=>{
   await createGroup();
@@ -251,4 +253,27 @@ test('water_record validation rejects invalid data',async()=>{
   await assertFails(setDoc(doc(db('alice'),'users/alice/water_records/bad3'), waterRecord('alice','wrong-id')));
   // campo extra
   await assertFails(setDoc(doc(db('alice'),'users/alice/water_records/bad4'), waterRecord('alice','bad4',{extra:'x'})));
+});
+
+test('S7/S8: aiSource válido y timestamps reales; ISO y acceso ajeno rechazados', async () => {
+  await createUser();
+  const path = 'users/alice/food_records/ai-qa';
+  await assertSucceeds(setDoc(doc(db('alice'), path), foodRecord('alice', 'ai-qa', {aiSource: 'AI estimate'})));
+  await assertSucceeds(updateDoc(doc(db('alice'), path), {qty: 200, updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(doc(db('bob'), path), {qty: 300, updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(doc(db('alice'), path), {consumedAt: '2026-11-29T12:00:00Z', updatedAt: serverTimestamp()}));
+});
+
+test('S8: startAt futuro se conserva y endAt inválido se rechaza', async () => {
+  const assert = require('node:assert/strict');
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const startAt = Timestamp.fromMillis(Date.now() + 3 * 86400000);
+  const assignment = {groupId: 'g1', trainerId: 'trainer', workoutId: 'w1', workoutTitle: 'QA',
+    exercisesSnapshot: [], startAt, daysPerWeek: 3, timezone: 'America/Santiago',
+    status: 'active', createdAt: serverTimestamp()};
+  const ref = doc(client, 'groups/g1/assignments/future');
+  await assertSucceeds(setDoc(ref, assignment));
+  assert.equal((await getDoc(ref)).data().startAt.toMillis(), startAt.toMillis());
+  await assertFails(setDoc(doc(client, 'groups/g1/assignments/invalid-end'), {...assignment, endAt: startAt}));
 });

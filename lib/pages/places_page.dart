@@ -89,6 +89,9 @@ class _PlacesPageState extends State<PlacesPage> {
             _status = _Status.deniedForever;
           case LocationResult.serviceDisabled:
             _status = _Status.serviceDisabled;
+          case LocationResult.timeout:
+          case LocationResult.error:
+            _status = _Status.error;
           default:
             _status = _Status.denied;
         }
@@ -314,7 +317,12 @@ class _PlacesPageState extends State<PlacesPage> {
           icon: Icons.error_outline_rounded,
           text: 'Ocurrió un problema al buscar. Inténtalo de nuevo.',
           extras: [
-            ElevatedButton(onPressed: _search, child: const Text('Reintentar')),
+            ElevatedButton(onPressed: _load, child: const Text('Reintentar')),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: _showManualPicker,
+              child: const Text('Elegir barrio manualmente'),
+            ),
           ],
         );
       case _Status.ok:

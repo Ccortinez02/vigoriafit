@@ -1,0 +1,20 @@
+Flutter 3.41.9 • channel stable • https://github.com/flutter/flutter.git
+Framework • revision 00b0c91f06 (7 months ago) • 2026-04-29 10:03:19 -0700
+Engine • hash 9161402dc0e134b3fb5adee5046b6e84b1a5e1c1 (revision 42d3d75a56) (6 months ago) • 2026-04-28 17:31:55.000Z
+Tools • Dart 3.11.5 • DevTools 2.54.2
+Xcode 27.2
+Build version 27B52
+openjdk version "21.0.12.1" 2026-08-18
+OpenJDK Runtime Environment Homebrew (build 21.0.12.1)
+OpenJDK 64-Bit Server VM Homebrew (build 21.0.12.1, mixed mode, sharing)
+56253efd5ecdc79b32ea5f31db689b023778f9c7
+== Devices ==
+-- iOS 26.5 --
+-- iOS 27.0 --
+    iPhone 18 Pro (497AFAF8-1A12-4152-AE0B-3F21FD23D50C) (Booted) 
+v23.11.0
+15.0.0
+vigoriafit-rules-tests@ /Users/cristophercortinez/Desktop/Programacion/vigoriafit
+├── @firebase/rules-unit-testing@5.0.2
+└── firebase@12.19.0
+

@@ -902,22 +902,32 @@ class AppStore extends ChangeNotifier {
 
   // ── Peso ─────────────────────────────────────────────────────────────────
   Future<void> addWeight(double kg) async {
-    final epoch = _epoch;
-    final updated = _profile.copy()..weightKg = kg;
-    await saveProfile(updated);
-    if (epoch != _epoch) throw StateError('La sesión cambió.');
+    if (!kg.isFinite || kg <= 0 || kg >= 500) {
+      throw ArgumentError('Peso inválido: $kg');
+    }
     final k = dayKey(DateTime.now());
-    _weights.removeWhere((w) => dayKey(w.date) == k); // 1 registro por día
+    _weights.removeWhere((w) => dayKey(w.date) == k);
     _weights.add(WeightEntry(DateTime.now(), kg));
     _weights.sort((a, b) => a.date.compareTo(b.date));
-    _profile.weightKg = kg;
-    notifyListeners();
-    await _prefs((p) async {
-      await p.setStringList(
-        _kWeights,
-        _weights.map((e) => e.toJson()).toList(),
-      );
-    });
+    await _persistWeightChange(kg);
+  }
+
+  Future<void> _persistWeightChange(double? profileKg) async {
+    final epoch = _epoch;
+    final cache = _accountPrefs;
+    if (cache == null) throw StateError('No hay una sesión lista.');
+    final entries = _weights.map((e) => e.toJson()).toList();
+    await cache.setStringList(_kWeights, entries);
+    if (epoch != _epoch) throw StateError('La sesión cambió.');
+    if (profileKg != null) {
+      final updated = _profile.copy()..weightKg = profileKg;
+      _profile = updated;
+      notifyListeners();
+      // saveProfile conserva el borrador y pendingWrite si falla la red.
+      await saveProfile(updated);
+    } else {
+      notifyListeners();
+    }
   }
 
   // ── Métricas / rachas ────────────────────────────────────────────────────
@@ -992,31 +1002,15 @@ class AppStore extends ChangeNotifier {
     final i = _weights.indexWhere((w) => dayKey(w.date) == dayKeyStr);
     if (i < 0) return;
     _weights[i] = WeightEntry(_weights[i].date, newKg);
-    // Solo actualiza el perfil si era el peso más reciente.
-    if (i == _weights.length - 1) {
-      _profile.weightKg = newKg;
-    }
-    notifyListeners();
-    await _prefs(
-      (p) => p.setStringList(
-        _kWeights,
-        _weights.map((e) => e.toJson()).toList(),
-      ),
-    );
+    await _persistWeightChange(i == _weights.length - 1 ? newKg : null);
   }
 
   Future<void> deleteWeight(String dayKeyStr) async {
-    _weights.removeWhere((w) => dayKey(w.date) == dayKeyStr);
-    if (_weights.isNotEmpty) {
-      _profile.weightKg = _weights.last.kg;
-    }
-    notifyListeners();
-    await _prefs(
-      (p) => p.setStringList(
-        _kWeights,
-        _weights.map((e) => e.toJson()).toList(),
-      ),
-    );
+    final index = _weights.indexWhere((w) => dayKey(w.date) == dayKeyStr);
+    if (index < 0) return;
+    _weights.removeAt(index);
+    // Sin mediciones se conserva el último peso conocido del perfil.
+    await _persistWeightChange(_weights.isEmpty ? null : _weights.last.kg);
   }
 
   // ── Logros: notificación idempotente (#201–#203) ──────────────────────────

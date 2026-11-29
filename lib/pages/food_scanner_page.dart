@@ -185,6 +185,7 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
           proteinRef: cat.proteinG,
           carbsRef:   cat.carbsG,
           fatRef:     cat.fatG,
+          aiSource:   'AI catalog match',
           quantity:   qty,
           unit:       ep.unit,
           mealType:   _mealType,

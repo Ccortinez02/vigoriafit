@@ -6,10 +6,15 @@
 //    Se debe comprobar también AppStore y su persistencia."
 
 import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:vigoriafit/widgets/achievement_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vigoriafit/models/logs.dart';
 import 'package:vigoriafit/models/profile.dart';
+import 'package:vigoriafit/models/food_record.dart';
+import 'package:vigoriafit/data/nutrition.dart';
+import 'package:vigoriafit/data/achievements.dart';
 import 'package:vigoriafit/services/store.dart';
 import 'package:vigoriafit/services/auth_service.dart';
 import 'package:vigoriafit/services/profile_repository.dart';
@@ -36,6 +41,7 @@ class _FakeAuth implements AccountAuth {
 
 class _FakeProfileRepo implements ProfileRepository {
   final Map<String, AccountProfile> profiles = {};
+  bool failSave = false;
 
   @override
   Future<AccountProfile> loadOrCreate(AccountIdentity user) async {
@@ -47,7 +53,8 @@ class _FakeProfileRepo implements ProfileRepository {
 
   @override
   Future<void> save(String uid, Profile profile, {required bool onboarded}) async {
-    profiles[uid] = AccountProfile(profile, onboarded: onboarded);
+    if (failSave) throw Exception('offline');
+    profiles[uid] = AccountProfile(profile.copy(), onboarded: onboarded);
   }
 }
 
@@ -64,6 +71,115 @@ Future<AppStore> buildStore() async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('editar y borrar persisten perfil en repositorio y caché', () async {
+    SharedPreferences.setMockInitialValues({'vigoria_v2_test-uid_brio_weights_v1': [WeightEntry(DateTime.now().subtract(const Duration(days: 1)), 65).toJson()]});
+    final repo = _FakeProfileRepo();
+    final auth = _FakeAuth();
+    final store = AppStore(auth: auth, profiles: repo, clearReminders: () async {});
+    await store.load();
+    await store.addWeight(70);
+    await store.updateWeight(dayKey(DateTime.now()), 72);
+    expect(repo.profiles['test-uid']!.profile.weightKg, 72);
+    final prefs = await SharedPreferences.getInstance();
+    expect(Profile.fromJson(prefs.getString('vigoria_v2_test-uid_brio_profile_v1')!).weightKg, 72);
+    await store.deleteWeight(dayKey(DateTime.now()));
+    expect(repo.profiles['test-uid']!.profile.weightKg, 65);
+    expect(Profile.fromJson(prefs.getString('vigoria_v2_test-uid_brio_profile_v1')!).weightKg, 65);
+    store.dispose();
+    final restarted = AppStore(auth: auth, profiles: repo, clearReminders: () async {});
+    await restarted.load();
+    expect(restarted.profile.weightKg, 65);
+    expect(restarted.lastWeight, 65);
+    restarted.dispose();
+  });
+
+  for (final invalid in [0.0, -1.0, 500.0, double.nan, double.infinity, double.negativeInfinity]) {
+    test('addWeight rechaza $invalid sin modificar historial', () async {
+      final store = await buildStore();
+      await expectLater(store.addWeight(invalid), throwsArgumentError);
+      expect(store.weights, isEmpty);
+      expect(store.profile.weightKg, 70);
+      store.dispose();
+    });
+  }
+
+  test('edición offline conserva historial y perfil pendientes al reiniciar', () async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = _FakeProfileRepo();
+    final auth = _FakeAuth();
+    final store = AppStore(auth: auth, profiles: repo, clearReminders: () async {});
+    await store.load();
+    await store.addWeight(70);
+    repo.failSave = true;
+    await expectLater(store.updateWeight(dayKey(DateTime.now()), 73), throwsException);
+    expect(store.profile.weightKg, 73);
+    expect(store.lastWeight, 73);
+    store.dispose();
+    repo.failSave = false;
+    final restarted = AppStore(auth: auth, profiles: repo, clearReminders: () async {});
+    await restarted.load();
+    expect(restarted.profile.weightKg, 73);
+    expect(restarted.lastWeight, 73);
+    expect(repo.profiles['test-uid']!.profile.weightKg, 73);
+    restarted.dispose();
+  });
+
+  test('logros reales son idempotentes y persisten por UID', () async {
+    final weights = List.generate(5, (i) => WeightEntry(DateTime(2026, 11, 20 + i), 70).toJson());
+    SharedPreferences.setMockInitialValues({'vigoria_v2_test-uid_brio_weights_v1': weights});
+    final repo = _FakeProfileRepo();
+    final auth = _FakeAuth();
+    final store = AppStore(auth: auth, profiles: repo, clearReminders: () async {});
+    await store.load();
+    expect((await store.checkNewAchievements()).map((a) => a.id), contains('weight_5'));
+    expect(await store.checkNewAchievements(), isEmpty);
+    store.dispose();
+    final restarted = AppStore(auth: auth, profiles: repo, clearReminders: () async {});
+    await restarted.load();
+    expect(await restarted.checkNewAchievements(), isEmpty);
+    restarted.dispose();
+    final otherAuth = _FakeAuth()..user = const AccountIdentity('other', 'other@test.local', 'Other');
+    final other = AppStore(auth: otherAuth, profiles: repo, clearReminders: () async {});
+    await other.load();
+    expect(other.weights, isEmpty);
+    expect(await other.checkNewAchievements(), isEmpty);
+    other.dispose();
+  });
+
+  test('logros de escáner excluyen registros manuales', () async {
+    final store = await buildStore();
+    final now = DateTime.now();
+    FoodRecord food(String id, String? source) => FoodRecord(
+      id: id, uid: 'test-uid', foodId: 'qa', foodName: 'QA', refQty: 100,
+      refUnit: 'g', kcalRef: 100, proteinRef: 1, carbsRef: 1, fatRef: 1,
+      quantity: 100, unit: 'g', mealType: MealType.almuerzo,
+      consumedAt: now, createdAt: now, updatedAt: now, aiSource: source);
+    await store.foods.add(food('manual', null));
+    final firstScan = Achievements.all.firstWhere((a) => a.id == 'scan_first');
+    expect(firstScan.check(store), isFalse);
+    await store.foods.add(food('scan', 'AI estimate'));
+    expect(firstScan.check(store), isTrue);
+    store.dispose();
+  });
+
+  testWidgets('widget real anuncia logro una vez ante cambios del store', (tester) async {
+    SharedPreferences.setMockInitialValues({'vigoria_v2_test-uid_brio_weights_v1':
+      List.generate(5, (i) => WeightEntry(DateTime(2026, 11, 20 + i), 70).toJson())});
+    final store = AppStore(auth: _FakeAuth(), profiles: _FakeProfileRepo(), clearReminders: () async {});
+    await store.load();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body:
+      AchievementNotifications(store: store, child: const Text('QA')))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Seguimiento real'), findsOneWidget);
+    ScaffoldMessenger.of(tester.element(find.text('QA'))).hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await store.addWeight(74);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Seguimiento real'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    store.dispose();
+  });
 
   group('AppStore.addWeight', () {
     test('registra una entrada de peso en el store', () async {

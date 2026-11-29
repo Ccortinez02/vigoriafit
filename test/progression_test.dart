@@ -8,6 +8,11 @@ ExerciseWeightEntry e(double kg, {int? sets, int? reps}) {
 }
 
 void main() {
+  test('descarta infinitos y NaN sin lanzar durante formato', () {
+    final entries = [50.0, double.infinity, double.nan].map((kg) => ExerciseWeightEntry(DateTime(2026), kg)).toList();
+    expect(ProgressionEngine.suggest(entries).kind, ProgressionKind.insufficient);
+  });
+
   group('ProgressionEngine.suggest()', () {
     test('historial vacío → insufficient', () {
       final r = ProgressionEngine.suggest([]);
