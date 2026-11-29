@@ -94,12 +94,22 @@ void main() {
     restarted.dispose();
   });
 
-  for (final invalid in [0.0, -1.0, 500.0, double.nan, double.infinity, double.negativeInfinity]) {
+  // H18: rango 20–500 inclusive (coincide con reglas Firestore).
+  for (final invalid in [0.0, -1.0, 19.0, 501.0, double.nan, double.infinity, double.negativeInfinity]) {
     test('addWeight rechaza $invalid sin modificar historial', () async {
       final store = await buildStore();
       await expectLater(store.addWeight(invalid), throwsArgumentError);
       expect(store.weights, isEmpty);
       expect(store.profile.weightKg, 70);
+      store.dispose();
+    });
+  }
+
+  for (final valid in [20.0, 70.5, 500.0]) {
+    test('addWeight acepta $valid kg (dentro del rango 20–500)', () async {
+      final store = await buildStore();
+      await store.addWeight(valid);
+      expect(store.lastWeight, valid);
       store.dispose();
     });
   }
@@ -227,11 +237,14 @@ void main() {
       expect(() => store.updateWeight(dk, 0), throwsArgumentError);
     });
 
-    test('rechaza 500 kg o más con ArgumentError', () async {
+    test('rechaza más de 500 kg con ArgumentError (H18: límite superior 500)', () async {
       final store = await buildStore();
       await store.addWeight(70.0);
       final dk = dayKey(DateTime.now());
-      expect(() => store.updateWeight(dk, 500), throwsArgumentError);
+      expect(() => store.updateWeight(dk, 501), throwsArgumentError);
+      // 500 kg es válido según el rango acordado con Firestore (H18).
+      await store.updateWeight(dk, 500);
+      expect(store.lastWeight, 500);
     });
 
     test('rechaza NaN con ArgumentError', () async {

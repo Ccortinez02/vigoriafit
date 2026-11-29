@@ -225,6 +225,8 @@ class AppStore extends ChangeNotifier {
         await waters.loadForUser(p, user.uid);
         if (epoch != _epoch) return;
         await _runMigrationIfNeeded(p, user.uid);
+        // Merge remote weight history (H17): won't block startup if offline.
+        unawaited(_mergeRemoteWeights(user.uid));
         final hasPending = p.getBool(_kPendingWrite) ?? false;
         if (!hasPending) {
           // Sin escritura pendiente: el remoto es la fuente de verdad.
@@ -901,9 +903,12 @@ class AppStore extends ChangeNotifier {
   int get proteinToday => today.protein;
 
   // ── Peso ─────────────────────────────────────────────────────────────────
+  static bool isValidWeightKg(double kg) =>
+      kg.isFinite && kg >= 20 && kg <= 500;
+
   Future<void> addWeight(double kg) async {
-    if (!kg.isFinite || kg <= 0 || kg >= 500) {
-      throw ArgumentError('Peso inválido: $kg');
+    if (!isValidWeightKg(kg)) {
+      throw ArgumentError('Peso inválido: $kg (debe estar entre 20 y 500 kg)');
     }
     final k = dayKey(DateTime.now());
     _weights.removeWhere((w) => dayKey(w.date) == k);
@@ -919,6 +924,8 @@ class AppStore extends ChangeNotifier {
     final entries = _weights.map((e) => e.toJson()).toList();
     await cache.setStringList(_kWeights, entries);
     if (epoch != _epoch) throw StateError('La sesión cambió.');
+    // Sync all current weights to Firestore (fire-and-forget; failures don't block UI).
+    _syncWeightsToFirestore(_weights.toList());
     if (profileKg != null) {
       final updated = _profile.copy()..weightKg = profileKg;
       _profile = updated;
@@ -927,6 +934,84 @@ class AppStore extends ChangeNotifier {
       await saveProfile(updated);
     } else {
       notifyListeners();
+    }
+  }
+
+  /// Returns the Firestore instance if Firebase is initialized, null otherwise.
+  /// Prevents crashes in tests or when Firebase is not yet set up.
+  FirebaseFirestore? get _firestore {
+    try {
+      return FirebaseFirestore.instance;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Sincroniza el historial de pesos con Firestore. Idempotente: usa dayKey
+  /// como doc ID, por lo que reintentar no duplica entradas. Se ejecuta en
+  /// segundo plano; los fallos individuales no interrumpen la UI.
+  void _syncWeightsToFirestore(List<WeightEntry> entries) {
+    final uid = _account?.uid;
+    final db = _firestore;
+    if (uid == null || db == null) return;
+    final col = db
+        .collection('users')
+        .doc(uid)
+        .collection('weight_history');
+    for (final e in entries) {
+      final dk = dayKey(e.date);
+      col.doc(dk).set({
+        'kg': e.kg,
+        'date': Timestamp.fromDate(e.date),
+        'uid': uid,
+      }).catchError((_) {});
+    }
+  }
+
+  /// Carga el historial de pesos remoto y lo fusiona con el local.
+  /// El remoto prevalece en conflictos (mismo dayKey). Se llama al iniciar
+  /// sesión; los errores de red quedan silenciados.
+  Future<void> _mergeRemoteWeights(String uid) async {
+    final db = _firestore;
+    if (db == null) return;
+    try {
+      final snap = await db
+          .collection('users')
+          .doc(uid)
+          .collection('weight_history')
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 15));
+      if (snap.docs.isEmpty) {
+        // Primera vez con sincronización: subir historial local.
+        _syncWeightsToFirestore(_weights.toList());
+        return;
+      }
+      final remoteMap = <String, WeightEntry>{};
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        final kg = (d['kg'] as num?)?.toDouble();
+        final ts = d['date'] as Timestamp?;
+        if (kg != null && ts != null && isValidWeightKg(kg)) {
+          remoteMap[doc.id] = WeightEntry(ts.toDate(), kg);
+        }
+      }
+      // Merge: remote overrides same-day local entries.
+      final localMap = <String, WeightEntry>{
+        for (final w in _weights) dayKey(w.date): w
+      };
+      localMap.addAll(remoteMap);
+      _weights
+        ..clear()
+        ..addAll(localMap.values);
+      _weights.sort((a, b) => a.date.compareTo(b.date));
+      // Persist merged result locally.
+      final cache = _accountPrefs;
+      if (cache != null) {
+        await cache.setStringList(
+            _kWeights, _weights.map((e) => e.toJson()).toList());
+      }
+    } catch (_) {
+      // Network failure: continue with local data.
     }
   }
 
@@ -996,8 +1081,8 @@ class AppStore extends ChangeNotifier {
   // ── Peso: edición y eliminación (#198) ───────────────────────────────────
 
   Future<void> updateWeight(String dayKeyStr, double newKg) async {
-    if (!newKg.isFinite || newKg <= 0 || newKg >= 500) {
-      throw ArgumentError('Peso inválido: $newKg');
+    if (!isValidWeightKg(newKg)) {
+      throw ArgumentError('Peso inválido: $newKg (debe estar entre 20 y 500 kg)');
     }
     final i = _weights.indexWhere((w) => dayKey(w.date) == dayKeyStr);
     if (i < 0) return;
@@ -1011,6 +1096,18 @@ class AppStore extends ChangeNotifier {
     _weights.removeAt(index);
     // Sin mediciones se conserva el último peso conocido del perfil.
     await _persistWeightChange(_weights.isEmpty ? null : _weights.last.kg);
+    // Remove from Firestore (fire-and-forget).
+    final uid = _account?.uid;
+    final db = _firestore;
+    if (uid != null && db != null) {
+      db
+          .collection('users')
+          .doc(uid)
+          .collection('weight_history')
+          .doc(dayKeyStr)
+          .delete()
+          .catchError((_) {});
+    }
   }
 
   // ── Logros: notificación idempotente (#201–#203) ──────────────────────────

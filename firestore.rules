@@ -96,6 +96,17 @@ service cloud.firestore {
           && request.resource.data.id == resource.data.id
           && request.resource.data.createdAt == resource.data.createdAt;
       }
+      match /weight_history/{dayKey} {
+        allow get, list: if owner(uid);
+        allow delete: if owner(uid);
+        allow create, update: if owner(uid)
+          && request.resource.data.keys().hasAll(['kg','date','uid'])
+          && request.resource.data.keys().hasOnly(['kg','date','uid'])
+          && request.resource.data.uid == uid
+          && request.resource.data.kg is number
+          && request.resource.data.kg >= 20 && request.resource.data.kg <= 500
+          && request.resource.data.date is timestamp;
+      }
       match /workout_sessions/{sessionId} {
         allow get: if owner(uid) || (signedIn() && resource.data.groupId != null && groupOwner(resource.data.groupId));
         allow list: if owner(uid);
