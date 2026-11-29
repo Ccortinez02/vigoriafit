@@ -4,7 +4,7 @@
 ///   firebase emulators:start --only auth,firestore &
 ///   flutter test integration_test/emulator_offline_test.dart \
 ///     --dart-define=USE_EMULATOR=true \
-///     -d <simulator-id>
+///     -d `simulator-id`
 ///
 /// Requisitos: emulador activo en localhost:9099 (Auth) y localhost:8080 (Firestore).
 library;

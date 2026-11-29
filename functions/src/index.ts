@@ -7,7 +7,8 @@
  *
  * Funciones:
  *   - deleteUserAccount: HTTPS callable — elimina todos los datos del usuario
- *     autenticado y su cuenta de Firebase Auth.
+ *     autenticado y su cuenta de Firebase Auth. Idempotente: si ya hay una
+ *     eliminación en progreso, reanuda desde donde quedó.
  *   - onUserDeleted: Auth trigger — limpieza residual cuando Auth elimina un
  *     usuario (p.ej., eliminación manual desde consola).
  */
@@ -22,13 +23,14 @@ const auth = admin.auth();
 // ── Tipos ─────────────────────────────────────────────────────────────────
 
 interface DeleteRequest {
-  /** Token de reautenticación reciente (<5 min) enviado por el cliente. */
-  recentAuthToken: string;
+  /** No se usa en servidor; la identidad viene de request.auth. */
+  clientVersion?: string;
 }
 
 interface DeleteResult {
   success: boolean;
   message: string;
+  docsDeleted: number;
 }
 
 /** Colecciones directas bajo users/{uid} que contienen datos del usuario. */
@@ -40,14 +42,47 @@ const USER_SUBCOLLECTIONS = [
   "private",
 ];
 
-const BATCH_SIZE = 400; // Firestore: máximo 500 ops por batch; usamos 400 con margen.
+const BATCH_SIZE = 400;
+
+// ── Estado de eliminación ──────────────────────────────────────────────────
+
+type DeletionPhase =
+  | "started"
+  | "subcollections"
+  | "completions"
+  | "memberships"
+  | "trainer_groups"
+  | "invites"
+  | "user_doc"
+  | "auth"
+  | "done";
+
+interface DeletionState {
+  deletionInProgress: boolean;
+  deletionPhase: DeletionPhase;
+  deletionStartedAt: admin.firestore.FieldValue;
+  deletionRequestedBy: string;
+}
+
+async function getDeletionState(
+  uid: string
+): Promise<{ exists: boolean; phase: DeletionPhase | null }> {
+  const snap = await db.collection("users").doc(uid).get();
+  if (!snap.exists) return { exists: false, phase: null };
+  const data = snap.data()!;
+  if (!data.deletionInProgress) return { exists: true, phase: null };
+  return { exists: true, phase: data.deletionPhase as DeletionPhase ?? "started" };
+}
+
+async function setPhase(uid: string, phase: DeletionPhase): Promise<void> {
+  await db.collection("users").doc(uid).update({
+    deletionPhase: phase,
+    deletionLastUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+}
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-/**
- * Elimina todos los documentos de una subcolección en lotes de BATCH_SIZE.
- * Idempotente: si ya no existen documentos, no hace nada.
- */
 async function deleteSubcollection(
   ref: FirebaseFirestore.CollectionReference
 ): Promise<number> {
@@ -64,12 +99,6 @@ async function deleteSubcollection(
   return deleted;
 }
 
-/**
- * Elimina los completions del usuario en TODOS los grupos (no solo el suyo).
- * Requiere una query de colección-grupo (collectionGroup).
- * Las reglas de Firestore impiden que el cliente elimine completions en
- * grupos ajenos; esta función lo hace con privilegio admin.
- */
 async function deleteUserCompletions(uid: string): Promise<number> {
   const snap = await db
     .collectionGroup("completions")
@@ -77,7 +106,6 @@ async function deleteUserCompletions(uid: string): Promise<number> {
     .get();
   if (snap.empty) return 0;
   let deleted = 0;
-  // Procesar en lotes para evitar superar el límite de batch.
   for (let i = 0; i < snap.docs.length; i += BATCH_SIZE) {
     const batch = db.batch();
     snap.docs.slice(i, i + BATCH_SIZE).forEach((doc) => batch.delete(doc.ref));
@@ -87,11 +115,6 @@ async function deleteUserCompletions(uid: string): Promise<number> {
   return deleted;
 }
 
-/**
- * Elimina las membresías del usuario en todos los grupos.
- * El cliente solo puede eliminar la membresía del grupo actual (_groupId);
- * esta función limpia todas.
- */
 async function deleteUserMemberships(uid: string): Promise<number> {
   const snap = await db
     .collectionGroup("members")
@@ -105,37 +128,42 @@ async function deleteUserMemberships(uid: string): Promise<number> {
 }
 
 /**
- * Gestión de grupos donde el usuario es trainer.
- * DECISIÓN PENDIENTE: no se eliminan grupos automáticamente.
- * Se registra en Firestore un marcador de "trainer eliminado" para que
- * un proceso de transferencia/archivado posterior pueda actuar.
- * Esta decisión destructiva requiere aprobación antes del deploy.
+ * Archiva los grupos del entrenador eliminado.
+ * Decisión autorizada:
+ *   - No eliminar grupos automáticamente.
+ *   - Marcar trainerDeleted:true + archivar.
+ *   - Eliminar trainerId del grupo para cortar acceso del trainer.
+ *   - Bloquear nuevas operaciones de administración (el cliente lo comprueba).
+ *   - Los historiales legítimos de alumnos se conservan (completions, etc.).
  */
-async function handleTrainerGroups(uid: string): Promise<string[]> {
+async function archiveTrainerGroups(uid: string): Promise<string[]> {
   const snap = await db
     .collection("groups")
     .where("trainerId", "==", uid)
     .get();
   if (snap.empty) return [];
   const groupIds: string[] = [];
-  for (const doc of snap.docs) {
-    groupIds.push(doc.id);
-    // Marcar como "entrenador eliminado" sin borrar el grupo ni sus alumnos.
-    // Un proceso manual o automático deberá transferir o archivar el grupo.
-    await doc.ref.update({
+  for (const groupDoc of snap.docs) {
+    groupIds.push(groupDoc.id);
+    await groupDoc.ref.update({
       trainerDeleted: true,
       trainerDeletedAt: admin.firestore.FieldValue.serverTimestamp(),
+      archivedAt: admin.firestore.FieldValue.serverTimestamp(),
+      archived: true,
+      // Limpiamos trainerId para que el trainer eliminado no pueda recuperar acceso.
+      trainerId: "deleted",
+      trainerName: "[entrenador eliminado]",
     });
+    functions.logger.info(
+      `  group ${groupDoc.id} archived (trainerDeleted, archived=true)`
+    );
   }
   return groupIds;
 }
 
-/**
- * Elimina los groupInvites creados por el usuario.
- * Los invites son globales (colección /groupInvites) y el cliente no puede
- * listarlos ni eliminarlos (allow list: false en reglas).
- */
 async function deleteUserGroupInvites(uid: string): Promise<number> {
+  // Busca por trainerId original; si ya fue archivado el grupo, los invites
+  // siguen teniendo el trainerId original.
   const snap = await db
     .collection("groupInvites")
     .where("trainerId", "==", uid)
@@ -155,11 +183,10 @@ export const deleteUserAccount = functions.https.onCall<
 >(
   {
     region: "us-central1",
-    // Requiere que el llamador esté autenticado.
     enforceAppCheck: false, // Cambiar a true cuando App Check esté activo.
+    timeoutSeconds: 540,    // 9 min; eliminar 400+ docs puede tardar.
   },
   async (request) => {
-    // 1. Verificar autenticación.
     if (!request.auth) {
       throw new functions.https.HttpsError(
         "unauthenticated",
@@ -168,8 +195,7 @@ export const deleteUserAccount = functions.https.onCall<
     }
     const uid = request.auth.uid;
 
-    // 2. Verificar reautenticación reciente (<5 minutos).
-    // El cliente debe pasar un ID token fresco para confirmar identidad.
+    // Verificar reautenticación reciente (<5 minutos).
     const authTime = request.auth.token.auth_time;
     const fiveMinutesAgo = Math.floor(Date.now() / 1000) - 5 * 60;
     if (authTime < fiveMinutesAgo) {
@@ -179,68 +205,119 @@ export const deleteUserAccount = functions.https.onCall<
       );
     }
 
-    functions.logger.info(`deleteUserAccount: iniciando para uid=${uid}`);
+    functions.logger.info(`deleteUserAccount: uid=${uid}`);
+
+    // Idempotencia: leer estado persistente.
+    const { exists, phase } = await getDeletionState(uid);
+    const isResume = phase !== null;
+
+    if (isResume) {
+      functions.logger.info(
+        `deleteUserAccount: resumiendo desde fase '${phase}' uid=${uid}`
+      );
+    }
 
     try {
-      // 3. Marcar la cuenta como "eliminación en curso" en Firestore.
-      // Esto bloquea nuevas escrituras del cliente (ver reglas).
       const userRef = db.collection("users").doc(uid);
-      await userRef.update({
-        deletionInProgress: true,
-        deletionStartedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      // 4. Eliminar subcolecciones directas del usuario.
       let totalDeleted = 0;
-      for (const col of USER_SUBCOLLECTIONS) {
-        const n = await deleteSubcollection(userRef.collection(col));
-        totalDeleted += n;
-        functions.logger.info(`  deleted ${n} docs from ${col}`);
+
+      // Fase 1: Marcar inicio (idempotente: si ya está marcado, no tocar).
+      if (!isResume || phase === "started") {
+        if (!isResume) {
+          const state: DeletionState = {
+            deletionInProgress: true,
+            deletionPhase: "started",
+            deletionStartedAt: admin.firestore.FieldValue.serverTimestamp(),
+            deletionRequestedBy: uid,
+          };
+          // Usar merge para no sobreescribir datos del perfil antes de borrarlos.
+          await userRef.set(state, { merge: true });
+        }
+        await setPhase(uid, "subcollections");
       }
 
-      // 5. Eliminar completions en grupos ajenos.
-      const completionsDeleted = await deleteUserCompletions(uid);
-      totalDeleted += completionsDeleted;
-      functions.logger.info(`  deleted ${completionsDeleted} completions`);
+      // Fase 2: Eliminar subcolecciones directas.
+      if (!isResume || ["subcollections","completions","memberships","trainer_groups","invites","user_doc","auth"].includes(phase!)) {
+        if (!isResume || phase === "subcollections") {
+          for (const col of USER_SUBCOLLECTIONS) {
+            const n = await deleteSubcollection(userRef.collection(col));
+            totalDeleted += n;
+            functions.logger.info(`  ${col}: ${n} docs`);
+          }
+          await setPhase(uid, "completions");
+        }
 
-      // 6. Eliminar membresías.
-      const membershipsDeleted = await deleteUserMemberships(uid);
-      totalDeleted += membershipsDeleted;
-      functions.logger.info(`  deleted ${membershipsDeleted} memberships`);
+        // Fase 3: Completions en grupos ajenos.
+        if (!isResume || ["completions","memberships","trainer_groups","invites","user_doc","auth"].includes(phase!)) {
+          if (!isResume || phase === "completions") {
+            const n = await deleteUserCompletions(uid);
+            totalDeleted += n;
+            functions.logger.info(`  completions: ${n} docs`);
+            await setPhase(uid, "memberships");
+          }
 
-      // 7. Gestionar grupos del trainer (no se eliminan; se marcan).
-      const affectedGroups = await handleTrainerGroups(uid);
-      if (affectedGroups.length > 0) {
-        functions.logger.warn(
-          `  ${affectedGroups.length} grupos de entrenador marcados: ${affectedGroups.join(", ")}`
-        );
+          // Fase 4: Membresías.
+          if (!isResume || ["memberships","trainer_groups","invites","user_doc","auth"].includes(phase!)) {
+            if (!isResume || phase === "memberships") {
+              const n = await deleteUserMemberships(uid);
+              totalDeleted += n;
+              functions.logger.info(`  memberships: ${n}`);
+              await setPhase(uid, "trainer_groups");
+            }
+
+            // Fase 5: Archivar grupos del trainer.
+            if (!isResume || ["trainer_groups","invites","user_doc","auth"].includes(phase!)) {
+              if (!isResume || phase === "trainer_groups") {
+                const groups = await archiveTrainerGroups(uid);
+                if (groups.length > 0) {
+                  functions.logger.warn(`  ${groups.length} grupos archivados`);
+                }
+                await setPhase(uid, "invites");
+              }
+
+              // Fase 6: Invitaciones.
+              if (!isResume || ["invites","user_doc","auth"].includes(phase!)) {
+                if (!isResume || phase === "invites") {
+                  const n = await deleteUserGroupInvites(uid);
+                  totalDeleted += n;
+                  functions.logger.info(`  invites: ${n}`);
+                  await setPhase(uid, "user_doc");
+                }
+
+                // Fase 7: Documento raíz.
+                if (!isResume || ["user_doc","auth"].includes(phase!)) {
+                  if (!isResume || phase === "user_doc") {
+                    await userRef.delete();
+                    totalDeleted += 1;
+                    functions.logger.info(`  user doc deleted`);
+                    // No llamamos setPhase aquí porque el doc ya no existe.
+                  }
+
+                  // Fase 8: Eliminar de Firebase Auth.
+                  await auth.deleteUser(uid).catch((err) => {
+                    // Si ya fue eliminado (p.ej. por onUserDeleted), ignorar.
+                    if (err.code === "auth/user-not-found") return;
+                    throw err;
+                  });
+                  functions.logger.info(`deleteUserAccount: completado uid=${uid}`);
+                }
+              }
+            }
+          }
+        }
       }
-
-      // 8. Eliminar invitaciones del trainer.
-      const invitesDeleted = await deleteUserGroupInvites(uid);
-      totalDeleted += invitesDeleted;
-      functions.logger.info(`  deleted ${invitesDeleted} invites`);
-
-      // 9. Eliminar documento raíz del usuario.
-      await userRef.delete();
-      totalDeleted += 1;
-
-      // 10. Eliminar cuenta de Firebase Auth.
-      await auth.deleteUser(uid);
-
-      functions.logger.info(
-        `deleteUserAccount: completado uid=${uid}, total_docs=${totalDeleted}`
-      );
 
       return {
         success: true,
-        message: `Cuenta eliminada. ${totalDeleted} documentos procesados.`,
+        message: "Cuenta eliminada correctamente.",
+        docsDeleted: totalDeleted,
       };
     } catch (err) {
       functions.logger.error(`deleteUserAccount: error uid=${uid}`, err);
+      // El estado deletionInProgress queda en Firestore para permitir reintento.
       throw new functions.https.HttpsError(
         "internal",
-        "Error al eliminar la cuenta. Los datos parciales pueden limpiarse en el siguiente intento."
+        "Error parcial en la eliminación. Reintenta para continuar desde donde quedó."
       );
     }
   }
@@ -248,12 +325,6 @@ export const deleteUserAccount = functions.https.onCall<
 
 // ── Auth trigger: limpieza residual ──────────────────────────────────────
 
-/**
- * Se ejecuta cuando Firebase Auth elimina un usuario (p.ej., desde consola).
- * Intenta limpiar datos residuales que deleteUserAccount pudo no haber
- * terminado (p.ej., si la función fue interrumpida o el usuario fue eliminado
- * manualmente).
- */
 export const onUserDeleted = functions.auth.user().onDelete(async (user) => {
   const uid = user.uid;
   functions.logger.info(`onUserDeleted: limpieza residual uid=${uid}`);
@@ -266,13 +337,10 @@ export const onUserDeleted = functions.auth.user().onDelete(async (user) => {
     return;
   }
 
-  // Limpiar subcolecciones si aún existen.
   for (const col of USER_SUBCOLLECTIONS) {
     const n = await deleteSubcollection(userRef.collection(col));
     if (n > 0) {
-      functions.logger.info(
-        `onUserDeleted: deleted ${n} residual docs from ${col}`
-      );
+      functions.logger.info(`onUserDeleted: ${n} residual docs from ${col}`);
     }
   }
 

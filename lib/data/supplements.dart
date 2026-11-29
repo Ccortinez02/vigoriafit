@@ -7,7 +7,7 @@ class Supplement {
   final String benefit;
   final String timing;
   final List<Goal> goals;
-  /// Clave de la foto en assets/supplements/<image>.jpg
+  /// Clave de la foto en assets/supplements/`image`.jpg
   final String image;
   /// Condiciones con las que este suplemento requiere precaución (se muestra
   /// con aviso, no se oculta). Orientativo, no reemplaza a un profesional.

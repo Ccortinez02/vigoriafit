@@ -76,6 +76,25 @@ void main() {
     expect(_check('weight_5', _FakeStore(weightCount: 5)), true);
   });
 
+  test('first_workout se desbloquea con 1 sesión completada', () {
+    expect(_check('first_workout', _FakeStore(totalWorkoutsDone: 0)), false);
+    expect(_check('first_workout', _FakeStore(totalWorkoutsDone: 1)), true);
+  });
+
+  test('workouts_10 y workouts_50 requieren umbrales correctos', () {
+    expect(_check('workouts_10', _FakeStore(totalWorkoutsDone: 9)), false);
+    expect(_check('workouts_10', _FakeStore(totalWorkoutsDone: 10)), true);
+    expect(_check('workouts_50', _FakeStore(totalWorkoutsDone: 49)), false);
+    expect(_check('workouts_50', _FakeStore(totalWorkoutsDone: 50)), true);
+  });
+
+  test('level_5 y level_10 requieren nivel suficiente', () {
+    expect(_check('level_5', _FakeStore(level: 4)), false);
+    expect(_check('level_5', _FakeStore(level: 5)), true);
+    expect(_check('level_10', _FakeStore(level: 9)), false);
+    expect(_check('level_10', _FakeStore(level: 10)), true);
+  });
+
   // Idempotencia: si un logro ya está en _notifiedAchievements, no vuelve
   // a emitirse. Lo probamos con la lógica del filtro directamente.
   test('idempotencia: filtrar ya notificados excluye correctamente', () {

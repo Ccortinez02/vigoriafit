@@ -323,3 +323,98 @@ test('S8: startAt futuro se conserva y endAt inválido se rechaza', async () => 
   assert.equal((await getDoc(ref)).data().startAt.toMillis(), startAt.toMillis());
   await assertFails(setDoc(doc(client, 'groups/g1/assignments/invalid-end'), {...assignment, endAt: startAt}));
 });
+
+// ── R3 adversariales: validAllExercises() cubre todos los elementos (0-29) ───
+
+const validEx = (n=1) => Array.from({length:n}, (_,i) => ({id:`ex${i}`, name:`Ejercicio ${i}`, sets:3}));
+
+test('R3: lista vacía y lista con elementos válidos son aceptados', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // Lista vacía
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-empty'), {...base, exercisesSnapshot:[]}));
+  // 1 elemento válido
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-one'), {...base, exercisesSnapshot:validEx(1)}));
+  // 5 elementos válidos
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-five'), {...base, exercisesSnapshot:validEx(5)}));
+  // 30 elementos válidos (máximo)
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-max'), {...base, exercisesSnapshot:validEx(30)}));
+  // 31 elementos rechazados (supera el límite)
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-over'), {...base, exercisesSnapshot:validEx(31)}));
+});
+
+test('R3: primer elemento válido y segundo inválido es rechazado (R3 completo)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // [0] válido, [1] con sets negativo
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx1-invalid'),
+    {...base, exercisesSnapshot:[{id:'ex0',name:'A',sets:3}, {id:'ex1',name:'B',sets:0}]}));
+  // [0] válido, [1] con campo arbitrario
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx1-extra'),
+    {...base, exercisesSnapshot:[{id:'ex0',name:'A',sets:3}, {id:'ex1',name:'B',sets:2,injected:'payload'}]}));
+  // [0] válido, [1] con id demasiado largo
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx1-longid'),
+    {...base, exercisesSnapshot:[{id:'ex0',name:'A',sets:3}, {id:'x'.repeat(129),name:'B',sets:2}]}));
+});
+
+test('R3: último elemento (índice N-1) inválido es rechazado', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list5 = validEx(5);
+  // Último elemento con sets=0 (inválido)
+  list5[4] = {id:'last', name:'Ultimo', sets:0};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-last-bad'), {...base, exercisesSnapshot:list5}));
+  // Último elemento sin campo requerido 'name'
+  const list3 = validEx(3);
+  list3[2] = {id:'x', sets:3};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-last-noname'), {...base, exercisesSnapshot:list3}));
+});
+
+test('R3: tipos incorrectos y valores fuera de rango rechazados', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // sets como string
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-sets-str'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:'tres'}]}));
+  // sets > 50
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-sets-over'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:51}]}));
+  // name vacío
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-noname'),
+    {...base, exercisesSnapshot:[{id:'x', name:'', sets:3}]}));
+  // reps negativo (campo opcional pero si presente debe ser >= 1)
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-reps-neg'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, reps:-1}]}));
+  // restSecs negativo
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-rest-neg'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, restSecs:-1}]}));
+  // reps y restSecs válidos aceptados
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-opt-ok'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, reps:12, restSecs:60}]}));
+});
+
+test('R3: payload excesivo (campo notas muy largo) rechazado', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // notes > 500 chars
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-notes-long'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, notes:'n'.repeat(501)}]}));
+  // notes 500 chars es válido
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-notes-ok'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, notes:'n'.repeat(500)}]}));
+});
