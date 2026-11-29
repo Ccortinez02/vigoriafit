@@ -75,8 +75,8 @@ groups/{gid}/completions/{sessionId}
 |---------|-------|------|------------|--------|
 | `groups/{gid}` | trainer (claim) | owner \| member | groupOwner (solo campos de asignación legacy) | ❌ |
 | `groups/{gid}/members/{uid}` | owner (con código válido) | owner \| groupOwner | ❌ | owner \| groupOwner |
-| `groups/{gid}/assignments/{aid}` | groupOwner + validación completa | groupOwner \| member | groupOwner (solo `status`) | ❌ |
-| `groups/{gid}/completions/{sid}` | member (sid==sessionId, userId==auth.uid) | groupOwner \| owner-del-completion | ❌ | ❌ |
+| `groups/{gid}/assignments/{aid}` | groupOwner + validación completa | groupOwner \| member | groupOwner (solo `status`) | groupOwner |
+| `groups/{gid}/completions/{sid}` | member (sid==sessionId, userId==auth.uid) | groupOwner \| owner-del-completion | ❌ | groupOwner |
 
 **El claim `trainer`** viene exclusivamente del JWT de Firebase Auth (`request.auth.token.get('trainer', false)`). No es un campo en el perfil del usuario.
 
@@ -103,3 +103,16 @@ El `sessionId` (UUID generado en cliente) actúa como ID del documento en `compl
 
 - `test/firestore/access.test.cjs` — 12 tests de reglas Firestore (node:test + @firebase/rules-unit-testing)
 - `test/` — 98 tests Flutter (unit)
+
+## Acumulación de asignaciones y políticas temporales (S4-04, S4-08 a S4-16)
+
+- **Asignación versionada con snapshot inmutable (S4-04):** Cada rutina asignada genera un documento nuevo e independiente en `groups/{gid}/assignments/{aid}` (`createAssignment`), encapsulando su propio snapshot inmutable de ejercicios (`exercisesSnapshot`). Esto previene la sobreescritura de rutinas previas, conserva el histórico y asegura que cada sesión completada por el alumno vincule exactamente su `assignmentId` asignado.
+- **Acumulación en lista (S4-08):** El entrenador puede asignar múltiples rutinas al grupo sin sobrescribir las anteriores. Tanto el panel del entrenador como la pantalla del alumno consumen la lista reactiva de asignaciones vigentes (`watchGroupAssignments`).
+- **Retención y purga de retrasadas (S4-09):** Las asignaciones con vigencia expirada se conservan como "Retrasadas" hasta un máximo de 3 días hacia el pasado para que los alumnos puedan ponerse al día. Superados los 3 días de retraso, se depuran y eliminan automáticamente de Firestore.
+- **Exclusión de sesión concurrente (S4-10):** El alumno no puede iniciar una sesión de rutina asignada si ya cuenta con una sesión activa en curso de otra rutina.
+- **Límite de adelantadas (S4-11):** Las asignaciones futuras solo pueden programarse hasta 7 días a partir del día actual (no se permite programar fechas en el pasado).
+- **Secciones colapsables y UI limpia (S4-12):** En el panel del entrenador, las listas de asignaciones y de alumnos cuentan con encabezados colapsables/desplegables para optimizar el espacio visual en pantalla.
+- **Deduplicación de entrenamientos por día único (S4-13):** Si un alumno entrena múltiples veces en un mismo día, cada entrenamiento queda guardado en su historial, pero hacia la meta semanal solo cuenta 1 día único de adherencia.
+- **Clasificación visual de alumnos por colores (S4-14):** Los alumnos se categorizan en 3 estados con código de colores, bordes y badges: Activo (verde, inactividad < 4 días), Nuevo (azul, < 7 días en el grupo) e Inactivo (naranja con alerta ⚠️, inactividad ≥ 4 días o > 7 días sin entrenar). Incluye leyenda informativa.
+- **Inspección de progreso y detalle de series en Perfil de Alumno con Modal Bottom Sheet (S4-15):** En `MemberProfilePage`, el entrenador puede inspeccionar el historial de sesiones completadas del alumno mediante Modal Bottom Sheets estilizadas con barra de arrastre superior, resumen de series/ejercicios y desglose de repeticiones y cargas en kg. También se unificó la barra de arrastre en todas las hojas modales del sistema (rutinas asignadas, registro de peso, comida, filtros y ejercicios).
+- **Resiliencia ante desconexión de red / offline en grupo (S4-16):** Las operaciones de unión a grupo con código y sincronización del panel manejan interrupciones de red (modo avión) sin bloqueos ni cierres inesperados; la reconexión posterior no genera duplicados de membresía en Firestore y los datos en caché se preservan de manera coherente.

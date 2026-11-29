@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/achievements.dart';
+import '../data/nutrition.dart';
 import '../models/exercise_log.dart';
 import '../models/logs.dart';
 import '../models/profile.dart';
@@ -42,7 +43,10 @@ class AppStore extends ChangeNotifier {
            }),
        sessions = sessionService ?? WorkoutSessionService(),
        foods    = foodService  ?? FoodService(),
-       waters   = waterService ?? WaterService();
+       waters   = waterService ?? WaterService() {
+    foods.addListener(notifyListeners);
+    waters.addListener(notifyListeners);
+  }
   static final AppStore instance = AppStore(
     auth: FirebaseAccountAuth(),
     profiles: FirebaseProfileRepository(),
@@ -81,6 +85,8 @@ class AppStore extends ChangeNotifier {
   String? get currentUid => _account?.uid;
 
   static const _kProfile = 'brio_profile_v1';
+  static const _kCustomGoals = 'brio_custom_goals_v1';
+  static const _kMealBudgets = 'brio_meal_budgets_v1';
   static const _kOnboarded = 'brio_onboarded_v1';
   static const _kTheme = 'brio_theme_v1';
   static const _kUnits = 'brio_units_v1';
@@ -92,9 +98,11 @@ class AppStore extends ChangeNotifier {
   static const _kLogs = 'brio_daylogs_v1';
   static const _kWeights = 'brio_weights_v1';
   static const _kWorkoutReminder = 'brio_reminder_workout_v1';
+  static const _kRestDuration = 'brio_default_rest_seconds_v1';
   static const _kWorkoutHour = 'brio_reminder_workout_hour_v1';
   static const _kWorkoutMinute = 'brio_reminder_workout_min_v1';
   static const _kWaterReminder = 'brio_reminder_water_v1';
+  static const _kWaterTimes = 'brio_water_times_v1';
   static const _kWeekPlan = 'brio_weekplan_v1';
   static const _kExerciseWeights = 'brio_exercise_weights_v1';
   static const _kGroupId = 'brio_group_id_v1';
@@ -102,6 +110,7 @@ class AppStore extends ChangeNotifier {
   static const _kAchievements = 'brio_achievements_v1';
 
   Profile _profile = Profile();
+  Map<MealType, int>? _customMealBudgets;
   bool _onboarded = false;
   ThemeMode _themeMode = ThemeMode.system;
   UnitSystem _units = UnitSystem.metric;
@@ -112,6 +121,12 @@ class AppStore extends ChangeNotifier {
   int _workoutHour = 18;
   int _workoutMinute = 0;
   bool _waterReminderOn = false;
+  static const List<TimeOfDay> _defaultWaterTimes = [
+    TimeOfDay(hour: 11, minute: 0),
+    TimeOfDay(hour: 15, minute: 30),
+    TimeOfDay(hour: 19, minute: 0),
+  ];
+  List<TimeOfDay> _waterTimes = List.of(_defaultWaterTimes);
   WeekPlan? _weekPlan;
   final Map<String, List<ExerciseWeightEntry>> _exerciseWeights = {};
   String _localUserId = '';
@@ -135,6 +150,7 @@ class AppStore extends ChangeNotifier {
   int get workoutHour => _workoutHour;
   int get workoutMinute => _workoutMinute;
   bool get waterReminderOn => _waterReminderOn;
+  List<TimeOfDay> get waterTimes => List.unmodifiable(_waterTimes);
   WeekPlan? get weekPlan => _weekPlan;
 
   // ── Rol entrenador / grupos ──────────────────────────────────────────────
@@ -166,6 +182,7 @@ class AppStore extends ChangeNotifier {
     _account = user;
     _accountPrefs = null;
     _profile = Profile();
+    _customMealBudgets = null;
     _onboarded = false;
     _themeMode = ThemeMode.system;
     _units = UnitSystem.metric;
@@ -180,6 +197,7 @@ class AppStore extends ChangeNotifier {
     _localUserId = user?.uid ?? '';
     _workoutReminderOn = false;
     _waterReminderOn = false;
+    _waterTimes = List.of(_defaultWaterTimes);
     _workoutHour = 18;
     _workoutMinute = 0;
     _loaded = false;
@@ -215,6 +233,7 @@ class AppStore extends ChangeNotifier {
           _profile = remote.profile;
           _onboarded = remote.onboarded;
           _isTrainer = remote.trainer;
+          _applyCustomGoals(p);
           await p.setString(_kProfile, _profile.toJson());
           await p.setBool(_kOnboarded, remote.onboarded);
         } else {
@@ -278,6 +297,8 @@ class AppStore extends ChangeNotifier {
   void _readAccountCache(AccountPreferences p) {
     final pj = p.getString(_kProfile);
     if (pj != null) _profile = Profile.fromJson(pj);
+    _applyCustomGoals(p);
+    _applyMealBudgets(p);
     _onboarded = p.getBool(_kOnboarded) ?? false;
     _themeMode = ThemeMode.values[(p.getInt(_kTheme) ?? 0).clamp(0, 2)];
     _units = UnitSystem.values[(p.getInt(_kUnits) ?? 0).clamp(0, UnitSystem.values.length - 1)];
@@ -296,6 +317,23 @@ class AppStore extends ChangeNotifier {
     _workoutHour = p.getInt(_kWorkoutHour) ?? 18;
     _workoutMinute = p.getInt(_kWorkoutMinute) ?? 0;
     _waterReminderOn = p.getBool(_kWaterReminder) ?? false;
+    final rawWaterTimes = p.getStringList(_kWaterTimes);
+    if (rawWaterTimes != null && rawWaterTimes.isNotEmpty) {
+      final parsed = <TimeOfDay>[];
+      for (final s in rawWaterTimes) {
+        final parts = s.split(':');
+        if (parts.length == 2) {
+          final h = int.tryParse(parts[0]);
+          final m = int.tryParse(parts[1]);
+          if (h != null && m != null && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+            parsed.add(TimeOfDay(hour: h, minute: m));
+          }
+        }
+      }
+      _waterTimes = parsed.isNotEmpty ? parsed : List.of(_defaultWaterTimes);
+    } else {
+      _waterTimes = List.of(_defaultWaterTimes);
+    }
     final wpj = p.getString(_kWeekPlan);
     _weekPlan = wpj != null ? WeekPlan.fromJson(wpj) : null;
     final ewj = p.getString(_kExerciseWeights);
@@ -453,6 +491,7 @@ class AppStore extends ChangeNotifier {
     final water = !cancelOnly && _waterReminderOn;
     final hour = _workoutHour;
     final minute = _workoutMinute;
+    final wTimes = List<TimeOfDay>.of(_waterTimes);
     // Serialize platform calls: a previous account cannot schedule after logout.
     return _reminderTransition = _reminderTransition.catchError((_) {}).then((
       _,
@@ -462,7 +501,7 @@ class AppStore extends ChangeNotifier {
       if (epoch != _epoch) return;
       if (workout) await Notifications.scheduleWorkout(hour, minute);
       if (epoch != _epoch) return;
-      if (water) await Notifications.scheduleWater();
+      if (water) await Notifications.scheduleWater(wTimes);
     });
   }
 
@@ -482,11 +521,20 @@ class AppStore extends ChangeNotifier {
     if (epoch == _epoch) await _updateReminders();
   }
 
-  Future<void> setWaterReminder(bool on) async {
+  Future<void> setWaterReminder(bool on, {List<TimeOfDay>? times}) async {
     final epoch = _epoch;
     _waterReminderOn = on;
+    if (times != null && times.isNotEmpty) {
+      _waterTimes = List.of(times.take(6));
+    }
+    final savedTimes = _waterTimes
+        .map((t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}')
+        .toList();
     notifyListeners();
-    await _prefs((p) => p.setBool(_kWaterReminder, on));
+    await _prefs((p) async {
+      await p.setBool(_kWaterReminder, on);
+      await p.setStringList(_kWaterTimes, savedTimes);
+    });
     if (epoch == _epoch) await _updateReminders();
   }
 
@@ -567,6 +615,112 @@ class AppStore extends ChangeNotifier {
 
   Future<void> saveProfile(Profile profile) async {
     await _saveRemoteProfile(profile, onboarded: _onboarded);
+  }
+
+  void _applyCustomGoals(AccountPreferences p) {
+    final raw = p.getString(_kCustomGoals);
+    if (raw == null) return;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      _profile.customKcal = m['kcal'] as int?;
+      _profile.customProtein = m['protein'] as int?;
+      _profile.customCarbs = m['carbs'] as int?;
+      _profile.customFat = m['fat'] as int?;
+    } catch (_) {}
+  }
+
+  /// Guarda metas nutricionales personalizadas de forma instantánea en caché
+  /// local por usuario, sin depender de reglas de health_profile en Firestore.
+  Future<void> saveCustomNutritionGoals({
+    int? kcal,
+    int? protein,
+    int? carbs,
+    int? fat,
+  }) async {
+    final updated = _profile.copy()
+      ..customKcal = kcal
+      ..customProtein = protein
+      ..customCarbs = carbs
+      ..customFat = fat;
+    _profile = updated;
+    notifyListeners();
+
+    final cache = _accountPrefs;
+    if (cache != null) {
+      if (kcal == null && protein == null && carbs == null && fat == null) {
+        await cache.remove(_kCustomGoals);
+      } else {
+        await cache.setString(
+          _kCustomGoals,
+          jsonEncode({
+            if (kcal != null) 'kcal': kcal,
+            if (protein != null) 'protein': protein,
+            if (carbs != null) 'carbs': carbs,
+            if (fat != null) 'fat': fat,
+          }),
+        );
+      }
+      await cache.setString(_kProfile, updated.toJson());
+    }
+  }
+
+  void _applyMealBudgets(AccountPreferences p) {
+    final raw = p.getString(_kMealBudgets);
+    if (raw == null) {
+      _customMealBudgets = null;
+      return;
+    }
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final parsed = <MealType, int>{};
+      for (final type in MealType.values) {
+        final v = m[type.name];
+        if (v is int && v >= 0) parsed[type] = v;
+      }
+      _customMealBudgets = parsed.isEmpty ? null : parsed;
+    } catch (_) {
+      _customMealBudgets = null;
+    }
+  }
+
+  /// Meta calórica para cada horario de comida (personalizada o proporcional al objetivo diario).
+  int mealKcalGoal(MealType type) {
+    final custom = _customMealBudgets;
+    if (custom != null && custom.containsKey(type)) {
+      return custom[type]!;
+    }
+    final total = _profile.dailyKcal;
+    final b = (total * 0.25).round();
+    final l = (total * 0.35).round();
+    final d = (total * 0.30).round();
+    final s = (total - b - l - d).clamp(0, total);
+    return switch (type) {
+      MealType.desayuno => b,
+      MealType.almuerzo => l,
+      MealType.cena => d,
+      MealType.snack => s,
+    };
+  }
+
+  Future<void> saveMealKcalBudgets(Map<MealType, int>? budgets) async {
+    if (budgets == null) {
+      _customMealBudgets = null;
+    } else {
+      _customMealBudgets = Map<MealType, int>.from(budgets);
+    }
+    notifyListeners();
+
+    final cache = _accountPrefs;
+    if (cache != null) {
+      if (budgets == null) {
+        await cache.remove(_kMealBudgets);
+      } else {
+        await cache.setString(
+          _kMealBudgets,
+          jsonEncode({for (final e in budgets.entries) e.key.name: e.value}),
+        );
+      }
+    }
   }
 
   Future<void> _saveRemoteProfile(
@@ -722,6 +876,12 @@ class AppStore extends ChangeNotifier {
   }
 
   bool isWorkoutDoneToday(String id) => today.workouts.contains(id);
+
+  int get defaultRestSeconds => _accountPrefs?.getInt(_kRestDuration) ?? 60;
+  Future<void> setDefaultRestSeconds(int seconds) async {
+    await _prefs((p) => p.setInt(_kRestDuration, seconds));
+    notifyListeners();
+  }
 
   Future<void> addFood(FoodEntry entry) async {
     final log = today;

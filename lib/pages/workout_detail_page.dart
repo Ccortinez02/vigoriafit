@@ -1,17 +1,27 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
 import '../models/exercise_log.dart';
 import '../models/workout.dart';
+import '../services/alarm_service.dart';
 import '../services/store.dart';
 import 'workout_session_page.dart';
 
 /// Detalle de una rutina: lista de ejercicios y botón para marcarla completada.
 class WorkoutDetailPage extends StatelessWidget {
   final Workout workout;
-  const WorkoutDetailPage({super.key, required this.workout});
+  final String? assignmentId;
+  final String? groupId;
+
+  const WorkoutDetailPage({
+    super.key,
+    required this.workout,
+    this.assignmentId,
+    this.groupId,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +77,11 @@ class WorkoutDetailPage extends StatelessWidget {
                 // Botón principal: iniciar sesión
                 SizedBox(
                   width: double.infinity,
-                  child: _StartButton(workout: workout),
+                  child: _StartButton(
+                    workout: workout,
+                    assignmentId: assignmentId,
+                    groupId: groupId,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 // Marcado rápido (retrocompatible con el flujo anterior)
@@ -266,6 +280,15 @@ class WorkoutDetailPage extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        width: 44,
+                        height: 4.5,
+                        decoration: BoxDecoration(
+                          color: AppColors.faint,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
                       ClipRRect(
                         borderRadius: BorderRadius.circular(20),
                         child: Image.asset(
@@ -294,6 +317,25 @@ class WorkoutDetailPage extends StatelessWidget {
                           color: AppColors.brand,
                         ),
                       ),
+                      if (e.description.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceAlt,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            e.description,
+                            textAlign: TextAlign.left,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: AppColors.ink,
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                      ],
                       if (e.note.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         Text(
@@ -653,7 +695,14 @@ class WorkoutDetailPage extends StatelessWidget {
 
 class _StartButton extends StatefulWidget {
   final Workout workout;
-  const _StartButton({required this.workout});
+  final String? assignmentId;
+  final String? groupId;
+
+  const _StartButton({
+    required this.workout,
+    this.assignmentId,
+    this.groupId,
+  });
 
   @override
   State<_StartButton> createState() => _StartButtonState();
@@ -704,13 +753,20 @@ class _StartButtonState extends State<_StartButton> {
     _starting = true;
     setState(() {});
     try {
-      await s.sessions.startSession(widget.workout, uid, prefs);
+      await s.sessions.startSession(
+        widget.workout,
+        uid,
+        prefs,
+        assignmentId: widget.assignmentId,
+        groupId: widget.groupId,
+      );
       if (!mounted) return;
-      await Navigator.of(context).push(
+      // Iniciar sesión y esperar el resultado (true si finalizó con éxito, false si canceló)
+      final completed = await Navigator.of(context).push<bool>(
           MaterialPageRoute(builder: (_) => const WorkoutSessionPage()));
       if (!mounted) return;
-      // Marcado automático si la sesión se finalizó con éxito
-      if (s.sessions.activeSession == null) {
+      // Solo marcar como hecha si la sesión retornó true (completada con éxito)
+      if (completed == true) {
         if (!s.isWorkoutDoneToday(widget.workout.id)) {
           await s.toggleWorkoutDone(widget.workout.id);
         }
@@ -762,32 +818,30 @@ class _RestTimerState extends State<_RestTimer> {
   @override
   void dispose() {
     _timer?.cancel();
+    AlarmService.instance.stopAlarm();
     super.dispose();
   }
 
   void _toggle() {
     if (_running) {
       _timer?.cancel();
+      AlarmService.instance.stopAlarm();
       setState(() => _running = false);
       return;
     }
     if (_remaining <= 0) _remaining = widget.seconds;
     setState(() => _running = true);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (_remaining <= 1) {
-        t.cancel();
-        setState(() {
-          _remaining = 0;
-          _running = false;
-        });
-        return;
-      }
       setState(() => _remaining--);
+      if (_remaining <= 0 && !AlarmService.instance.isPlaying) {
+        AlarmService.instance.startAlarm();
+      }
     });
   }
 
   void _reset() {
     _timer?.cancel();
+    AlarmService.instance.stopAlarm();
     setState(() {
       _running = false;
       _remaining = widget.seconds;
@@ -795,28 +849,29 @@ class _RestTimerState extends State<_RestTimer> {
   }
 
   String get _fmt {
-    final m = _remaining ~/ 60;
-    final sec = _remaining % 60;
-    return '$m:${sec.toString().padLeft(2, '0')}';
+    final abs = _remaining.abs();
+    final m = abs ~/ 60;
+    final sec = abs % 60;
+    final prefix = _remaining < 0 ? '-' : '';
+    return '$prefix$m:${sec.toString().padLeft(2, '0')}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final finished = !_running && _remaining == 0;
-    final label = finished
-        ? '¡Descanso terminado! 🔔'
-        : _running
-        ? 'Descansando… $_fmt'
-        : 'Descanso sugerido: ${widget.seconds}s';
+    final overdue = _remaining <= 0;
+    final label = overdue
+        ? (_remaining == 0 ? '¡Descanso terminado! 0:00' : '¡Descanso pasado! $_fmt')
+        : (_running ? 'Descansando… $_fmt' : 'Descanso sugerido: ${widget.seconds}s');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: finished ? AppColors.brandSoft : AppColors.surfaceAlt,
+        color: overdue ? AppColors.danger.withValues(alpha: 0.15) : AppColors.surfaceAlt,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         children: [
-          Icon(Icons.timer_outlined, size: 18, color: AppColors.brand),
+          Icon(overdue ? Icons.notifications_active_rounded : Icons.timer_outlined,
+              size: 18, color: overdue ? AppColors.danger : AppColors.brand),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -824,10 +879,19 @@ class _RestTimerState extends State<_RestTimer> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: AppColors.ink,
+                color: overdue ? AppColors.danger : AppColors.ink,
               ),
             ),
           ),
+          if (overdue && AlarmService.instance.isPlaying)
+            TextButton(
+              onPressed: () {
+                AlarmService.instance.stopAlarm();
+                _timer?.cancel();
+                setState(() => _running = false);
+              },
+              child: const Text('Silenciar'),
+            ),
           if (_running || _remaining != widget.seconds)
             IconButton(
               onPressed: _reset,
@@ -848,7 +912,7 @@ class _RestTimerState extends State<_RestTimer> {
                   ? Icons.pause_circle_filled_rounded
                   : Icons.play_circle_fill_rounded,
               size: 30,
-              color: AppColors.brand,
+              color: overdue ? AppColors.danger : AppColors.brand,
             ),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(),

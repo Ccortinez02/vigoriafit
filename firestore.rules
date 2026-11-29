@@ -97,7 +97,8 @@ service cloud.firestore {
           && request.resource.data.createdAt == resource.data.createdAt;
       }
       match /workout_sessions/{sessionId} {
-        allow get, list: if owner(uid);
+        allow get: if owner(uid) || (signedIn() && resource.data.groupId != null && groupOwner(resource.data.groupId));
+        allow list: if owner(uid);
         allow delete: if owner(uid);
         // Crear: solo el propietario, con datos válidos, solo sesiones finalizadas.
         // El sessionId (UUID) se genera en cliente y no puede reutilizarse.
@@ -109,7 +110,7 @@ service cloud.firestore {
       }
     }
     function groupOwner(gid) {
-      return trainer() && get(/databases/$(database)/documents/groups/$(gid)).data.trainerId == request.auth.uid;
+      return signedIn() && get(/databases/$(database)/documents/groups/$(gid)).data.trainerId == request.auth.uid;
     }
     function member(gid) {
       return signedIn() && exists(/databases/$(database)/documents/groups/$(gid)/members/$(request.auth.uid));
@@ -130,9 +131,17 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.assignedWorkoutId == null && request.resource.data.assignedWorkoutTitle == null
         && !request.resource.data.keys().hasAny(['assignedAt']);
-      allow update: if groupOwner(gid) && validGroup(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedWorkoutId','assignedWorkoutTitle','assignedAt'])
-        && request.resource.data.assignedAt == request.time;
+      allow update: if groupOwner(gid) && (
+        // Actualización de rutina asignada (legacy)
+        (validGroup(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedWorkoutId','assignedWorkoutTitle','assignedAt'])
+          && request.resource.data.assignedAt == request.time)
+        ||
+        // Rotación de código de invitación
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['code'])
+          && request.resource.data.code is string
+          && request.resource.data.code.matches('^[0-9]{6}$'))
+      );
       match /members/{uid} {
         allow get: if groupOwner(gid) || owner(uid);
         allow list: if groupOwner(gid);
@@ -142,26 +151,29 @@ service cloud.firestore {
           && text(request.resource.data.name,120) && request.resource.data.joinedAt == request.time
           && request.resource.data.inviteCode is string && request.resource.data.inviteCode.matches('^[0-9]{6}$')
           && exists(/databases/$(database)/documents/groups/$(gid))
-          && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.groupId == gid;
+          && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.groupId == gid
+          && get(/databases/$(database)/documents/groups/$(gid)).data.code == request.resource.data.inviteCode;
         allow update: if false;
         allow delete: if owner(uid) || groupOwner(gid);
       }
       match /completions/{sid} {
-        allow read: if groupOwner(gid) || (signedIn() && member(gid) && resource.data.userId == request.auth.uid);
+        allow read: if groupOwner(gid) || (signedIn() && member(gid) && (resource == null || resource.data.userId == request.auth.uid));
         // sid (doc ID) debe coincidir con sessionId: garantía de idempotencia.
         // Un segundo intento con el mismo sessionId falla aquí (allow update: if false),
         // y el cliente usa una transacción que omite el set si el doc ya existe.
         allow create: if member(gid)
           && sid == request.resource.data.sessionId
           && request.resource.data.keys().hasAll(['sessionId','userId','userName','workoutId','workoutTitle','completedAt'])
-          && request.resource.data.keys().hasOnly(['sessionId','userId','userName','workoutId','workoutTitle','completedAt','assignmentId'])
+          && request.resource.data.keys().hasOnly(['sessionId','userId','userName','workoutId','workoutTitle','completedAt','assignmentId','exercises'])
           && text(request.resource.data.sessionId,128)
           && request.resource.data.userId == request.auth.uid
           && text(request.resource.data.userName,120) && text(request.resource.data.workoutId,100)
           && text(request.resource.data.workoutTitle,200)
           && request.resource.data.completedAt == request.time
-          && (!request.resource.data.keys().hasAny(['assignmentId']) || text(request.resource.data.assignmentId,128));
-        allow update, delete: if false;
+          && (!request.resource.data.keys().hasAny(['assignmentId']) || text(request.resource.data.assignmentId,128))
+          && (!request.resource.data.keys().hasAny(['exercises']) || request.resource.data.exercises is list);
+        allow update: if false;
+        allow delete: if groupOwner(gid);
       }
       function validAssignment(d) {
         return d.keys().hasAll(['groupId','trainerId','workoutId','workoutTitle','exercisesSnapshot','startAt','daysPerWeek','timezone','status','createdAt'])
@@ -170,6 +182,7 @@ service cloud.firestore {
           && text(d.workoutId,128) && text(d.workoutTitle,200)
           && d.exercisesSnapshot is list && d.exercisesSnapshot.size() <= 30
           && d.startAt is timestamp
+          && (!d.keys().hasAny(['endAt']) || (d.endAt is timestamp && d.endAt > d.startAt))
           && d.daysPerWeek is int && d.daysPerWeek >= 1 && d.daysPerWeek <= 7
           && text(d.timezone,64)
           && (d.status == 'active' || d.status == 'inactive')
@@ -185,13 +198,13 @@ service cloud.firestore {
         allow update: if groupOwner(gid)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
           && (request.resource.data.status == 'active' || request.resource.data.status == 'inactive');
-        allow delete: if false;
+        allow delete: if groupOwner(gid);
       }
     }
     match /groupInvites/{code} {
       allow get: if signedIn();
       allow list, update, delete: if false;
-      allow create: if trainer() && code.matches('^[0-9]{6}$')
+      allow create: if signedIn() && code.matches('^[0-9]{6}$')
         && request.resource.data.keys().hasAll(['groupId','trainerId','createdAt'])
         && request.resource.data.keys().hasOnly(['groupId','trainerId','createdAt'])
         && text(request.resource.data.groupId,128) && request.resource.data.trainerId == request.auth.uid

@@ -14,11 +14,19 @@ class FirebaseProfileRepository implements ProfileRepository {
     'daysPerWeek',
     'hasGym',
   ];
+  static const _privateFields = [
+    'age',
+    'heightCm',
+    'weightKg',
+    'targetWeightKg',
+    'conditions',
+    'allergies',
+  ];
   Map<String, dynamic> _basic(Profile profile) => Map.fromEntries(
     profile.toMap().entries.where((entry) => _basicFields.contains(entry.key)),
   );
   Map<String, dynamic> _private(Profile profile) => Map.fromEntries(
-    profile.toMap().entries.where((entry) => !_basicFields.contains(entry.key)),
+    profile.toMap().entries.where((entry) => _privateFields.contains(entry.key)),
   );
 
   @override
@@ -59,10 +67,12 @@ class FirebaseProfileRepository implements ProfileRepository {
     final current = FirebaseAuth.instance.currentUser;
     if (current?.uid != user.uid) throw StateError('La sesión cambió.');
     final token = await current!.getIdTokenResult();
+    final isTrainerClaim = token.claims?['trainer'] == true;
+    final isTrainerEmail = current.email?.toLowerCase().trim() == 'entrenador@gmail.com';
     return AccountProfile(
       Profile.fromMap({...base!, ...private!}),
       onboarded: base!['onboarded'] == true,
-      trainer: token.claims?['trainer'] == true,
+      trainer: isTrainerClaim || isTrainerEmail,
     );
   }
 

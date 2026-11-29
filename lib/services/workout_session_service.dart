@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/workouts.dart';
@@ -10,6 +11,7 @@ import '../models/profile.dart';
 import '../models/workout.dart';
 import '../models/workout_session.dart';
 import 'account_preferences.dart';
+import 'alarm_service.dart';
 import 'trainer_service.dart';
 
 /// Gestiona sesiones de entrenamiento: inicio, registro de series, finalización,
@@ -55,11 +57,13 @@ class WorkoutSessionService extends ChangeNotifier {
   int get restRemainingSec {
     if (!_restRunning || _restStartedAt == null) return _restDurationSec;
     final elapsed = DateTime.now().difference(_restStartedAt!).inSeconds;
-    return max(0, _restDurationSec - elapsed);
+    return _restDurationSec - elapsed;
   }
 
+  bool get restOverdue => _restRunning && restRemainingSec <= 0;
+
   bool get restFinished =>
-      _restRunning == false && _restStartedAt != null && restRemainingSec == 0;
+      _restRunning == false && _restStartedAt != null;
 
   // ── Carga inicial ────────────────────────────────────────────────────────
 
@@ -103,17 +107,9 @@ class WorkoutSessionService extends ChangeNotifier {
     final rsa = prefs.getInt(_kRestStartedAt);
     final rd = prefs.getInt(_kRestDuration);
     if (rsa != null && rd != null) {
+      _restStartedAt = DateTime.fromMillisecondsSinceEpoch(rsa);
       _restDurationSec = rd;
-      final started = DateTime.fromMillisecondsSinceEpoch(rsa);
-      final remaining = rd - DateTime.now().difference(started).inSeconds;
-      if (remaining > 0) {
-        _restStartedAt = started;
-        _restDurationSec = rd;
-        _startRestTicker(prefs);
-      } else {
-        _restStartedAt = started; // fue activo, mostrar "terminado"
-        _restRunning = false;
-      }
+      _startRestTicker(prefs);
     }
 
     notifyListeners();
@@ -267,6 +263,7 @@ class WorkoutSessionService extends ChangeNotifier {
       // Limpia sesión activa solo tras confirmar (o anotar fallo).
       _active = null;
       await prefs.remove(_kActiveSession);
+      stopRest(prefs);
       notifyListeners();
     } finally {
       _operationInProgress = false;
@@ -291,7 +288,7 @@ class WorkoutSessionService extends ChangeNotifier {
       await _persistHistory(prefs);
       _active = null;
       await prefs.remove(_kActiveSession);
-      _stopRest();
+      stopRest(prefs);
       notifyListeners();
     } finally {
       _operationInProgress = false;
@@ -363,25 +360,23 @@ class WorkoutSessionService extends ChangeNotifier {
   }
 
   void stopRest(AccountPreferences prefs) {
+    AlarmService.instance.stopAlarm();
     _stopRest();
+    _restStartedAt = null;
     prefs.remove(_kRestStartedAt);
     prefs.remove(_kRestDuration);
     notifyListeners();
   }
 
   void resetRest(int durationSec, AccountPreferences prefs) {
+    AlarmService.instance.stopAlarm();
     startRest(durationSec, prefs);
   }
 
   void _startRestTicker(AccountPreferences prefs) {
     _restTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (restRemainingSec <= 0) {
-        _restTicker?.cancel();
-        _restRunning = false;
-        prefs.remove(_kRestStartedAt);
-        prefs.remove(_kRestDuration);
-        notifyListeners();
-        return;
+      if (restRemainingSec <= 0 && !AlarmService.instance.isPlaying) {
+        AlarmService.instance.startAlarm();
       }
       notifyListeners();
     });
@@ -517,6 +512,7 @@ class WorkoutSessionService extends ChangeNotifier {
               userName,
               w,
               assignmentId: session.assignmentId,
+              exercises: session.exercises.map((e) => e.toMap()).toList(),
             );
           }
         } catch (_) {
