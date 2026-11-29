@@ -28,14 +28,16 @@ void main() async {
       options: DefaultFirebaseOptions.currentPlatform,
     );
     // App Check: protege Firebase AI Logic contra uso no autorizado.
-    // En simulador/debug → proveedor debug (requiere token registrado en consola).
-    // En dispositivo real → App Attest (iOS) / Play Integrity (Android).
-    // Sin App Check enforced en consola, las llamadas funcionan igual;
-    // el enforce se activa desde Firebase Console cuando App Check esté validado.
-    await FirebaseAppCheck.instance.activate(
-      androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
-      appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
-    );
+    // USE_EMULATOR=true → se omite App Check (el emulador no lo valida y
+    //   AppleProvider.debug bloquea indefinidamente sin token en consola).
+    // kDebugMode → proveedor debug (requiere token registrado en consola).
+    // Producción → App Attest (iOS) / Play Integrity (Android).
+    if (!_useEmulator) {
+      await FirebaseAppCheck.instance.activate(
+        androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
+        appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
+      );
+    }
     if (_useEmulator) {
       await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
       FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);

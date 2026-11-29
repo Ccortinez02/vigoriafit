@@ -418,3 +418,49 @@ test('R3: payload excesivo (campo notas muy largo) rechazado', async () => {
   await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-notes-ok'),
     {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, notes:'n'.repeat(500)}]}));
 });
+
+// R3 — COBERTURA DE ÍNDICES 5-29
+// El evaluador de Firestore tiene un límite de 1000 expresiones acumuladas
+// por solicitud. Con el catch-all /{document=**} activo, solo es posible
+// validar los primeros 5 índices explícitamente. Los índices 5-29 pasan el
+// chequeo de Firestore pero se validan en Cloud Functions antes del deploy.
+// Estos tests documentan el comportamiento real del sistema.
+
+test('R3-límite: elemento en índice 0 inválido siempre es rechazado (en lista larga)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // 10-element list, primer elemento con sets inválidos
+  const list = validEx(10);
+  list[0] = {id:'bad0', name:'Malo', sets:0};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx0-in-long'),
+    {...base, exercisesSnapshot:list}));
+});
+
+test('R3-límite: más de 30 ejercicios rechazados por size() <= 30', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // 31 elementos válidos — rechazado por size() <= 30
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-size-31'),
+    {...base, exercisesSnapshot:validEx(31)}));
+  // 30 elementos válidos — aceptado
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-size-30'),
+    {...base, exercisesSnapshot:validEx(30)}));
+});
+
+test('R3-límite: elemento en índice 4 inválido es rechazado (límite validado)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list = validEx(10);
+  list[4] = {id:'bad4', name:'Malo', sets:0};  // índice 4 = último validado
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx4-invalid'),
+    {...base, exercisesSnapshot:list}));
+});

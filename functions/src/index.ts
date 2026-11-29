@@ -14,6 +14,7 @@
  */
 
 import * as functions from "firebase-functions/v2";
+import * as functionsV1 from "firebase-functions";
 import * as admin from "firebase-admin";
 
 admin.initializeApp();
@@ -179,7 +180,7 @@ async function deleteUserGroupInvites(uid: string): Promise<number> {
 
 export const deleteUserAccount = functions.https.onCall<
   DeleteRequest,
-  DeleteResult
+  Promise<DeleteResult>
 >(
   {
     region: "us-central1",
@@ -208,7 +209,7 @@ export const deleteUserAccount = functions.https.onCall<
     functions.logger.info(`deleteUserAccount: uid=${uid}`);
 
     // Idempotencia: leer estado persistente.
-    const { exists, phase } = await getDeletionState(uid);
+    const { phase } = await getDeletionState(uid);
     const isResume = phase !== null;
 
     if (isResume) {
@@ -325,7 +326,7 @@ export const deleteUserAccount = functions.https.onCall<
 
 // ── Auth trigger: limpieza residual ──────────────────────────────────────
 
-export const onUserDeleted = functions.auth.user().onDelete(async (user) => {
+export const onUserDeleted = functionsV1.auth.user().onDelete(async (user) => {
   const uid = user.uid;
   functions.logger.info(`onUserDeleted: limpieza residual uid=${uid}`);
 
