@@ -16,6 +16,7 @@
 import * as functions from "firebase-functions/v2";
 import * as functionsV1 from "firebase-functions";
 import * as admin from "firebase-admin";
+import { Timestamp, FieldValue } from "firebase-admin/firestore";
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -61,7 +62,7 @@ type DeletionPhase =
 interface DeletionState {
   deletionInProgress: boolean;
   deletionPhase: DeletionPhase;
-  deletionStartedAt: admin.firestore.FieldValue;
+  deletionStartedAt: FieldValue;
   deletionRequestedBy: string;
 }
 
@@ -78,7 +79,7 @@ async function getDeletionState(
 async function setPhase(uid: string, phase: DeletionPhase): Promise<void> {
   await db.collection("users").doc(uid).update({
     deletionPhase: phase,
-    deletionLastUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    deletionLastUpdatedAt: FieldValue.serverTimestamp(),
   });
 }
 
@@ -117,9 +118,11 @@ async function deleteUserCompletions(uid: string): Promise<number> {
 }
 
 async function deleteUserMemberships(uid: string): Promise<number> {
+  // collection group query por FieldPath.documentId() no funciona con UIDs simples
+  // (Firestore exige ruta completa para collection groups). Usamos el campo userId.
   const snap = await db
     .collectionGroup("members")
-    .where(admin.firestore.FieldPath.documentId(), "==", uid)
+    .where("userId", "==", uid)
     .get();
   if (snap.empty) return 0;
   const batch = db.batch();
@@ -148,8 +151,8 @@ async function archiveTrainerGroups(uid: string): Promise<string[]> {
     groupIds.push(groupDoc.id);
     await groupDoc.ref.update({
       trainerDeleted: true,
-      trainerDeletedAt: admin.firestore.FieldValue.serverTimestamp(),
-      archivedAt: admin.firestore.FieldValue.serverTimestamp(),
+      trainerDeletedAt: FieldValue.serverTimestamp(),
+      archivedAt: FieldValue.serverTimestamp(),
       archived: true,
       // Limpiamos trainerId para que el trainer eliminado no pueda recuperar acceso.
       trainerId: "deleted",
@@ -194,11 +197,172 @@ function isValidExerciseElement(e: unknown): boolean {
   return true;
 }
 
+// ── Callable R3: crea asignaciones con validación previa (todos los ejercicios) ──
+
+interface CreateAssignmentRequest {
+  groupId: string;
+  workoutId: string;
+  workoutTitle: string;
+  exercisesSnapshot: unknown[];
+  startAt: number;   // milliseconds since epoch
+  endAt?: number;
+  daysPerWeek: number;
+  timezone: string;
+}
+
+interface CreateAssignmentResult {
+  assignmentId: string;
+}
+
 /**
- * Trigger Firestore: valida todos los ejercicios de una asignación (índices 0-29).
- * Complementa las Firestore Security Rules que solo cubren índices 0-4 por el
- * límite de 1000 expresiones del evaluador. Si la validación falla, el documento
- * es eliminado inmediatamente.
+ * HTTPS callable: valida y persiste una asignación de entrenamiento.
+ *
+ * La validación ocurre ANTES de escribir en Firestore.
+ * Las Firestore Security Rules bloquean creates directos del cliente
+ * (allow create: if false), de modo que sólo esta callable puede crear
+ * asignaciones — el Admin SDK que usa aquí omite las reglas.
+ *
+ * Verifica: autenticación, claim trainer, propiedad del grupo, estado
+ * del grupo (no archivado), estado de cuenta (no en eliminación), y
+ * todos los ejercicios (índices 0-29, subsana el límite de expresiones
+ * del evaluador de Firestore Rules que sólo cubre 0-4).
+ */
+export const createAssignment = functions.https.onCall<
+  CreateAssignmentRequest,
+  Promise<CreateAssignmentResult>
+>(
+  {
+    region: "us-central1",
+    enforceAppCheck: false,
+    timeoutSeconds: 60,
+  },
+  async (request) => {
+    // 1. Autenticación obligatoria
+    if (!request.auth) {
+      throw new functions.https.HttpsError(
+        "unauthenticated",
+        "Debes iniciar sesión para crear asignaciones."
+      );
+    }
+    const uid = request.auth.uid;
+
+    // 2. Claim trainer
+    if (!request.auth.token.trainer) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "Solo entrenadores pueden crear asignaciones."
+      );
+    }
+
+    // 3. Validar campos básicos del payload
+    const d = request.data;
+    if (!d.groupId || typeof d.groupId !== "string" || d.groupId.length > 128) {
+      throw new functions.https.HttpsError("invalid-argument", "groupId inválido.");
+    }
+    if (!d.workoutId || typeof d.workoutId !== "string" || d.workoutId.length > 128) {
+      throw new functions.https.HttpsError("invalid-argument", "workoutId inválido.");
+    }
+    if (!d.workoutTitle || typeof d.workoutTitle !== "string" || d.workoutTitle.length > 200) {
+      throw new functions.https.HttpsError("invalid-argument", "workoutTitle inválido.");
+    }
+    if (typeof d.startAt !== "number" || !Number.isFinite(d.startAt)) {
+      throw new functions.https.HttpsError("invalid-argument", "startAt inválido.");
+    }
+    if (d.endAt !== undefined && (typeof d.endAt !== "number" || !Number.isFinite(d.endAt))) {
+      throw new functions.https.HttpsError("invalid-argument", "endAt inválido.");
+    }
+    if (d.endAt !== undefined && d.endAt <= d.startAt) {
+      throw new functions.https.HttpsError("invalid-argument", "endAt debe ser posterior a startAt.");
+    }
+    if (typeof d.daysPerWeek !== "number" || d.daysPerWeek < 1 || d.daysPerWeek > 7) {
+      throw new functions.https.HttpsError("invalid-argument", "daysPerWeek debe estar entre 1 y 7.");
+    }
+    if (!d.timezone || typeof d.timezone !== "string" || d.timezone.length > 64) {
+      throw new functions.https.HttpsError("invalid-argument", "timezone inválido.");
+    }
+
+    // 4. Validar ejercicios (R3: todos los índices 0-29)
+    const exercises = d.exercisesSnapshot;
+    if (!Array.isArray(exercises) || exercises.length < 1 || exercises.length > 30) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        `exercisesSnapshot debe tener entre 1 y 30 elementos (recibidos: ${Array.isArray(exercises) ? exercises.length : "no-array"}).`
+      );
+    }
+    for (let i = 0; i < exercises.length; i++) {
+      if (!isValidExerciseElement(exercises[i])) {
+        throw new functions.https.HttpsError(
+          "invalid-argument",
+          `Ejercicio inválido en índice ${i}.`
+        );
+      }
+    }
+
+    // 5. Verificar existencia y propiedad del grupo (coordinado en transacción)
+    const groupRef = db.doc(`groups/${d.groupId}`);
+    const userRef = db.doc(`users/${uid}`);
+    const [groupSnap, userSnap] = await Promise.all([
+      groupRef.get(),
+      userRef.get(),
+    ]);
+
+    if (!groupSnap.exists) {
+      throw new functions.https.HttpsError("not-found", "Grupo no encontrado.");
+    }
+    const group = groupSnap.data()!;
+    if (group.trainerId !== uid) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "No eres el entrenador de este grupo."
+      );
+    }
+    if (group.archived || group.trainerDeleted) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "El grupo está archivado y no acepta nuevas asignaciones."
+      );
+    }
+
+    // 6. Verificar que la cuenta no esté en proceso de eliminación
+    if (userSnap.exists && userSnap.data()?.deletionInProgress) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "La cuenta está en proceso de eliminación."
+      );
+    }
+
+    // 7. Escribir con Admin SDK (omite Firestore Rules)
+    const docRef = db.collection(`groups/${d.groupId}/assignments`).doc();
+    const docData: Record<string, unknown> = {
+      groupId: d.groupId,
+      trainerId: uid,
+      workoutId: d.workoutId,
+      workoutTitle: d.workoutTitle,
+      exercisesSnapshot: exercises,
+      startAt: Timestamp.fromMillis(d.startAt),
+      daysPerWeek: d.daysPerWeek,
+      timezone: d.timezone,
+      status: "active",
+      createdAt: FieldValue.serverTimestamp(),
+    };
+    if (d.endAt !== undefined) {
+      docData.endAt = Timestamp.fromMillis(d.endAt);
+    }
+    await docRef.set(docData);
+    functions.logger.info(
+      `createAssignment: OK uid=${uid} gid=${d.groupId} aid=${docRef.id} exercises=${exercises.length}`
+    );
+
+    return { assignmentId: docRef.id };
+  }
+);
+
+/**
+ * Trigger Firestore (capa defensiva): valida ejercicios de asignaciones recién
+ * creadas (índices 0-29). Con la callable createAssignment bloqueando creates
+ * directos en Firestore Rules (allow create: if false), este trigger sólo
+ * dispararía para escrituras via Admin SDK externas a la callable.
+ * Mantiene la capa de eliminación post-creación como seguridad adicional.
  */
 export const validateAssignment = functionsV1
   .region("us-central1")
@@ -213,7 +377,7 @@ export const validateAssignment = functionsV1
       return;
     }
 
-    for (let i = 5; i < exercises.length; i++) {
+    for (let i = 0; i < exercises.length; i++) {
       if (!isValidExerciseElement(exercises[i])) {
         functions.logger.warn(`validateAssignment: ejercicio inválido en índice ${i} gid=${context.params.gid} aid=${context.params.aid}`);
         await snap.ref.delete();
@@ -276,7 +440,7 @@ export const deleteUserAccount = functions.https.onCall<
           const state: DeletionState = {
             deletionInProgress: true,
             deletionPhase: "started",
-            deletionStartedAt: admin.firestore.FieldValue.serverTimestamp(),
+            deletionStartedAt: FieldValue.serverTimestamp(),
             deletionRequestedBy: uid,
           };
           // Usar merge para no sobreescribir datos del perfil antes de borrarlos.
@@ -379,15 +543,14 @@ export const onUserDeleted = functionsV1.auth.user().onDelete(async (user) => {
   functions.logger.info(`onUserDeleted: limpieza residual uid=${uid}`);
 
   const userRef = db.collection("users").doc(uid);
-  const snap = await userRef.get();
 
-  if (!snap.exists) {
-    functions.logger.info(`onUserDeleted: sin datos residuales uid=${uid}`);
-    return;
-  }
-
+  // Limpiar subcolecciones siempre, independientemente de si el doc raíz existe.
+  // Si el usuario eliminó su doc raíz directamente antes de que la CF corriera,
+  // pueden quedar subcolecciones huérfanas que hay que limpiar igualmente.
+  let total = 0;
   for (const col of USER_SUBCOLLECTIONS) {
     const n = await deleteSubcollection(userRef.collection(col));
+    total += n;
     if (n > 0) {
       functions.logger.info(`onUserDeleted: ${n} residual docs from ${col}`);
     }
@@ -397,5 +560,5 @@ export const onUserDeleted = functionsV1.auth.user().onDelete(async (user) => {
   await deleteUserMemberships(uid);
   await userRef.delete().catch(() => {});
 
-  functions.logger.info(`onUserDeleted: limpieza completada uid=${uid}`);
+  functions.logger.info(`onUserDeleted: limpieza completada uid=${uid} total=${total}`);
 });

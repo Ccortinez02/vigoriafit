@@ -49,7 +49,9 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if owner(uid);
       allow list: if false;
-      allow delete: if owner(uid);
+      // No permitir eliminar el doc raíz si la CF ya inició la eliminación;
+      // si no existe (ya fue borrado por la CF) tampoco aplica. La CF usa Admin SDK.
+      allow delete: if owner(uid) && !resource.data.get('deletionInProgress', false);
       allow create: if owner(uid) && notDeleting(uid) && validBasic(request.resource.data) && request.resource.data.createdAt == request.time;
       allow update: if owner(uid) && notDeleting(uid) && validBasic(request.resource.data)
         && request.resource.data.createdAt == resource.data.createdAt;
@@ -168,11 +170,13 @@ service cloud.firestore {
         allow get: if groupOwner(gid) || owner(uid);
         allow list: if groupOwner(gid);
         allow create: if owner(uid)
-          && request.resource.data.keys().hasAll(['name','joinedAt','inviteCode'])
-          && request.resource.data.keys().hasOnly(['name','joinedAt','inviteCode'])
+          && request.resource.data.keys().hasAll(['name','joinedAt','inviteCode','userId'])
+          && request.resource.data.keys().hasOnly(['name','joinedAt','inviteCode','userId'])
           && text(request.resource.data.name,120) && request.resource.data.joinedAt == request.time
           && request.resource.data.inviteCode is string && request.resource.data.inviteCode.matches('^[0-9]{6}$')
+          && request.resource.data.userId == request.auth.uid
           && exists(/databases/$(database)/documents/groups/$(gid))
+          && !get(/databases/$(database)/documents/groups/$(gid)).data.get('archived', false)
           && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.groupId == gid
           && get(/databases/$(database)/documents/groups/$(gid)).data.code == request.resource.data.inviteCode;
         allow update: if false;
@@ -236,11 +240,10 @@ service cloud.firestore {
       }
       match /assignments/{aid} {
         allow get, list: if groupOwner(gid) || member(gid);
-        allow create: if groupOwner(gid) && validAssignment(request.resource.data)
-          && request.resource.data.groupId == gid
-          && request.resource.data.trainerId == request.auth.uid
-          && request.resource.data.status == 'active'
-          && request.resource.data.createdAt == request.time;
+        // R3: creates directos bloqueados — deben pasar por la callable
+        // createAssignment que valida todos los ejercicios antes de persistir.
+        // El Admin SDK usado por la callable omite esta regla.
+        allow create: if false;
         allow update: if groupOwner(gid)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
           && (request.resource.data.status == 'active' || request.resource.data.status == 'inactive');

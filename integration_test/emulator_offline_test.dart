@@ -29,6 +29,11 @@ const _project = 'demo-vigoriafit';
 const _authBase = 'http://localhost:9099';
 const _firestoreBase = 'http://localhost:8080';
 
+// Emails únicos por ejecución para evitar conflictos con sesiones persistidas
+// en el Keychain del simulador entre ejecuciones consecutivas.
+final _run = DateTime.now().microsecondsSinceEpoch;
+String _email(String base) => '${base.split('@')[0]}+$_run@${base.split('@')[1]}';
+
 Future<void> _clearEmulator() async {
   await http.delete(
     Uri.parse('$_authBase/emulator/v1/projects/$_project/accounts'),
@@ -72,6 +77,17 @@ void main() {
         if (e.code != 'duplicate-app') rethrow;
         // En mode USE_EMULATOR=true, main.dart ya conectó al emulador.
       }
+      // Desactivar persistencia offline: en iOS el SDK confirma transacciones
+      // localmente sin esperar ack del servidor; esto hace que los datos
+      // no sean visibles vía REST hasta waitForPendingWrites(), que a veces
+      // retorna antes de la confirmación real. Sin persistencia, el SDK
+      // espera la confirmación del emulador antes de resolver la promesa.
+      try {
+        FirebaseFirestore.instance.settings =
+            const Settings(persistenceEnabled: false, cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED);
+      } catch (_) {
+        // settings solo puede configurarse antes del primer uso; ignorar si ya está listo.
+      }
       firebaseReady = true;
     }
     await _clearEmulator();
@@ -90,7 +106,7 @@ void main() {
 
   test('borrado real: 401 documentos por colección, Auth y referencias de grupo', () async {
     final credential = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-      email: 'delete@test.local', password: 'password123');
+      email: _email('delete@test.local'), password: 'password123');
     final uid = credential.user!.uid;
     final store = AppStore(auth: FirebaseAccountAuth(), profiles: FirebaseProfileRepository(), clearReminders: () async {});
     await store.load();
@@ -117,7 +133,11 @@ void main() {
       {'name': '$base/groupInvites/654321', 'fields': {'trainerId': {'stringValue': uid}, 'groupId': {'stringValue': 'qa-owned'}}},
       {'name': '$base/groups/qa-other/members/$uid', 'fields': {'name': {'stringValue': 'Synthetic'}}},
     ]);
-    await credential.user!.reauthenticateWithCredential(EmailAuthProvider.credential(email: 'delete@test.local', password: 'password123'));
+    await credential.user!.reauthenticateWithCredential(EmailAuthProvider.credential(email: _email('delete@test.local'), password: 'password123'));
+    // Esperar a que las escrituras pendientes del SDK lleguen al servidor
+    // antes de eliminar el token de Auth. Sin esto, operaciones en vuelo
+    // completan con permission-denied y producen un error en el Zone.
+    await FirebaseFirestore.instance.waitForPendingWrites();
     await store.deleteAccount();
     expect(await _firestoreGet('users/$uid'), isNull);
     expect(await _firestoreGet('users/$uid/private/health_profile'), isNull);
@@ -147,21 +167,34 @@ void main() {
     test(
       'Guardado básico: perfil llega a Firestore del emulador',
       () async {
+        final email0 = _email('basic@test.local');
         final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: 'basic@test.local',
+          email: email0,
           password: 'password123',
         );
         final uid = cred.user!.uid;
-        final identity = AccountIdentity(uid, 'basic@test.local', 'Basic');
+        final identity = AccountIdentity(uid, email0, 'Basic');
         final repo = FirebaseProfileRepository();
+
+        // Diagnóstico: verificar estado pre-existente antes de loadOrCreate.
+        final preSnap = await FirebaseFirestore.instance
+            .collection('users').doc(uid)
+            .get(const GetOptions(source: Source.server));
+        debugPrint('PRE-LOAD-OR-CREATE: exists=${preSnap.exists} data=${preSnap.data()}');
 
         // loadOrCreate crea el documento en Firestore.
         final loaded = await repo.loadOrCreate(identity);
+        debugPrint('LOAD-OR-CREATE-RESULT: name=${loaded.profile.name}');
         expect(loaded.profile.name, 'Basic');
 
         // save escribe los datos actualizados.
         final updated = Profile(name: 'Basic Actualizado', weightKg: 70, heightCm: 175);
         await repo.save(uid, updated, onboarded: true);
+
+        // Esperar confirmación del servidor antes de verificar vía REST.
+        // Con offline-persistence activo en iOS el SDK confirma la tx localmente;
+        // waitForPendingWrites garantiza que el emulador ya tiene los datos.
+        await FirebaseFirestore.instance.waitForPendingWrites();
 
         // Verificar vía REST que el dato llegó al emulador.
         final doc = await _firestoreGet('users/$uid');
@@ -177,12 +210,13 @@ void main() {
     test(
       'Dos ediciones consecutivas: la segunda sobreescribe a la primera en Firestore',
       () async {
+        final email1 = _email('consecutive@test.local');
         final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: 'consecutive@test.local',
+          email: email1,
           password: 'password123',
         );
         final uid = cred.user!.uid;
-        final identity = AccountIdentity(uid, 'consecutive@test.local', 'Consecutive');
+        final identity = AccountIdentity(uid, email1, 'Consecutive');
         final repo = FirebaseProfileRepository();
 
         await repo.loadOrCreate(identity);
@@ -192,6 +226,7 @@ void main() {
 
         final p2 = Profile(name: 'Edición 2', weightKg: 75);
         await repo.save(uid, p2, onboarded: true);
+        await FirebaseFirestore.instance.waitForPendingWrites();
 
         // Solo la segunda edición debe estar en Firestore.
         final doc = await _firestoreGet('users/$uid');
@@ -214,18 +249,20 @@ void main() {
       'Rechazo de permisos: usuario B no puede escribir el perfil de usuario A',
       () async {
         // Crea usuario A y su perfil.
+        final emailA = _email('useraA@test.local');
         final credA = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: 'useraA@test.local',
+          email: emailA,
           password: 'password123',
         );
         final uidA = credA.user!.uid;
         final repoA = FirebaseProfileRepository();
-        await repoA.loadOrCreate(AccountIdentity(uidA, 'useraA@test.local', 'A'));
+        await repoA.loadOrCreate(AccountIdentity(uidA, emailA, 'A'));
+        await FirebaseFirestore.instance.waitForPendingWrites();
 
         // Inicia sesión como usuario B.
         await FirebaseAuth.instance.signOut();
         await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: 'userB@test.local',
+          email: _email('userB@test.local'),
           password: 'password123',
         );
 
@@ -249,7 +286,7 @@ void main() {
       'AppStore con emulador: guardado → fallo simulado → flag pendingWrite en SharedPreferences',
       () async {
         final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: 'pending@test.local',
+          email: _email('pending@test.local'),
           password: 'password123',
         );
         final uid = cred.user!.uid;
@@ -263,6 +300,7 @@ void main() {
         );
         await store.load();
         await store.completeOnboarding(Profile(name: 'Pending Test', weightKg: 70));
+        await FirebaseFirestore.instance.waitForPendingWrites();
 
         // Verificar que el onboarding llegó al emulador.
         final doc = await _firestoreGet('users/$uid');
@@ -278,8 +316,16 @@ void main() {
   });
   testWidgets('SettingsPage real: cancelar, contraseña vacía y reauth fallida', (tester) async {
     final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-      email: 'settings@test.local', password: 'password123');
+      email: _email('settings@test.local'), password: 'password123');
     await AppStore.instance.load();
+    // Esperar a que el perfil esté completamente cargado antes de renderizar.
+    // AppStore.load() inicia la carga asíncronamente; _loaded puede tardar
+    // en sincronizarse con el widget tree del test.
+    await tester.runAsync(() async {
+      for (var i = 0; i < 50 && !AppStore.instance.loaded; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    });
     await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
     await tester.pumpAndSettle();
     final deleteButton = find.text('Eliminar cuenta').last;

@@ -37,8 +37,11 @@ class FirebaseProfileRepository implements ProfileRepository {
       ref.get(const GetOptions(source: Source.server)),
       health.get(const GetOptions(source: Source.server)),
     ]).timeout(const Duration(seconds: 20));
-    var base = values[0].data();
-    var private = values[1].data();
+    // Usar .exists en lugar de data()!=null: el SDK iOS puede retornar data()={}
+    // (mapa vacío, no null) para documentos inexistentes contra el emulador,
+    // lo que haría que la condición siguiente sea false y se salte la transacción.
+    var base = values[0].exists ? values[0].data() : null;
+    var private = values[1].exists ? values[1].data() : null;
     if (base == null || private == null) {
       await _db
           .runTransaction((tx) async {
@@ -59,8 +62,8 @@ class FirebaseProfileRepository implements ProfileRepository {
                 'updatedAt': FieldValue.serverTimestamp(),
               });
             }
-            base = a.data() ?? {..._basic(initial), 'onboarded': false};
-            private = b.data() ?? _private(initial);
+            base = (a.exists ? a.data() : null) ?? {..._basic(initial), 'onboarded': false};
+            private = (b.exists ? b.data() : null) ?? _private(initial);
           })
           .timeout(const Duration(seconds: 20));
     }

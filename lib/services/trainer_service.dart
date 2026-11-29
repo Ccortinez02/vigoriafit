@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/assignment.dart';
@@ -96,6 +97,7 @@ class TrainerService {
             'name': userName,
             'joinedAt': FieldValue.serverTimestamp(),
             'inviteCode': code.trim(),
+            'userId': userId,
           });
         }
       });
@@ -220,28 +222,24 @@ class TrainerService {
     if (endAt != null && !endAt.isAfter(startAt)) {
       throw ArgumentError('La fecha de término debe ser posterior a la fecha de inicio.');
     }
-    final docRef = _groups.doc(groupId).collection('assignments').doc();
     final exercisesSnapshot = Assignment.exerciseSnapshotFrom(w.exercises);
-    // startAt: fecha elegida por el entrenador (puede ser futura).
-    // createdAt: serverTimestamp (la regla exige createdAt == request.time).
-    final data = {
+    // R3: crear asignaciones via callable para validar TODOS los ejercicios
+    // antes de persistir. Firestore Rules bloquean creates directos del cliente.
+    final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+        .httpsCallable('createAssignment');
+    final result = await callable.call<Map<String, dynamic>>({
       'groupId': groupId,
-      'trainerId': user.uid,
       'workoutId': w.id,
       'workoutTitle': w.title,
       'exercisesSnapshot': exercisesSnapshot,
-      'startAt': Timestamp.fromDate(startAt),
-      if (endAt != null) 'endAt': Timestamp.fromDate(endAt),
+      'startAt': startAt.millisecondsSinceEpoch,
+      if (endAt != null) 'endAt': endAt.millisecondsSinceEpoch,
       'daysPerWeek': daysPerWeek,
       'timezone': 'America/Santiago',
-      'status': 'active',
-      'createdAt': FieldValue.serverTimestamp(),
-    };
-    await docRef.set(data);
-    // Construimos el Assignment localmente con DateTime.now() como aproximación;
-    // el valor real del servidor difiere solo en milisegundos.
+    });
+    final assignmentId = (result.data['assignmentId'] as String?) ?? '';
     return Assignment(
-      id: docRef.id,
+      id: assignmentId,
       groupId: groupId,
       trainerId: user.uid,
       workoutId: w.id,
