@@ -143,11 +143,12 @@ void main() {
     expect(results, isNotEmpty);
     for (var i = 0; i < results.length; i++) {
       expect(results[i].distanceKm, inInclusiveRange(0, 5));
-      if (i > 0)
+      if (i > 0) {
         expect(
           results[i].distanceKm,
           greaterThanOrEqualTo(results[i - 1].distanceKm),
         );
+      }
     }
   });
 }

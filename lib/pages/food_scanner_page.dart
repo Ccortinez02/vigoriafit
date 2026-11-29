@@ -42,18 +42,12 @@ class _EditableProposal {
   }
   String get name => nameCtrl.text.trim();
 
-  /// Returns true if [newUnit] is dimensionally compatible with the reference
-  /// unit of this proposal. Units are grouped as:
-  ///   quantity: {'g', 'ml'}  (mass/volume, treated as interchangeable)
-  ///   count: {'unidad'}
-  bool isUnitCompatible(String newUnit) {
-    const quantityUnits = {'g', 'ml'};
-    const countUnits = {'unidad'};
-    final refUnit = proposal.estimatedUnit;
-    if (quantityUnits.contains(refUnit)) return quantityUnits.contains(newUnit);
-    if (countUnits.contains(refUnit)) return countUnits.contains(newUnit);
-    return newUnit == refUnit;
-  }
+  /// Returns true if [newUnit] can replace the current unit without changing
+  /// the nutritional reference. Only the same unit is compatible: g and ml are
+  /// both continuous quantities but represent different physical dimensions
+  /// (mass vs. volume) and cannot be exchanged without a density factor we
+  /// don't have. 'unidad' is a count and is never compatible with g/ml.
+  bool isUnitCompatible(String newUnit) => newUnit == unit;
 
   double? get kcal {
     final q = qty;

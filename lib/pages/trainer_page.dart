@@ -23,7 +23,6 @@ class _TrainerPageState extends State<TrainerPage> {
   bool _creating = false;
   bool _loadingMembers = false;
   List<GroupMember> _members = [];
-  Map<String, dynamic>? _group;
   List<Assignment> _assignments = [];
   bool _assignmentsExpanded = true;
   bool _membersExpanded = true;
@@ -65,19 +64,16 @@ class _TrainerPageState extends State<TrainerPage> {
     try {
       // Cargamos cada recurso de forma independiente para que un error en uno
       // no impida mostrar los demás (ej. si assignments falla, aún mostramos miembros).
-      final groupFut = TrainerService.getGroup(groupId);
       final membersFut = TrainerService.membersWithAdherence(groupId);
       final assignmentsFut = TrainerService.getGroupAssignments(groupId);
 
-      final groupData = await groupFut.catchError((_) => null);
       final members = await membersFut.catchError((_) => <GroupMember>[]);
       final assignments = await assignmentsFut.catchError((_) => <Assignment>[]);
 
       if (mounted) {
         setState(() {
-          _group = groupData as Map<String, dynamic>?;
-          _members = members as List<GroupMember>;
-          _assignments = assignments as List<Assignment>;
+          _members = members;
+          _assignments = assignments;
         });
       }
     } catch (e) {
@@ -813,7 +809,6 @@ class _TrainerPageState extends State<TrainerPage> {
 
   void _showAssignmentModalBottomSheet(Assignment a) {
     final fmt = DateFormat('d MMMM yyyy', 'es');
-    final isFuture = a.isFuture();
     final isOverdue = a.isOverdue();
     final isEffective = a.isEffective();
 

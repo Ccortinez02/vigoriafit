@@ -538,7 +538,7 @@ class _MemberProfilePageState extends State<MemberProfilePage> {
               width: 32,
               height: 32,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const Icon(
+              errorBuilder: (_, _, _) => const Icon(
                 Icons.fitness_center_rounded,
                 size: 20,
                 color: AppColors.brand,
@@ -604,7 +604,7 @@ class _MemberProfilePageState extends State<MemberProfilePage> {
                   width: 32,
                   height: 32,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const Icon(
+                  errorBuilder: (_, _, _) => const Icon(
                     Icons.fitness_center_rounded,
                     size: 20,
                     color: AppColors.brand,

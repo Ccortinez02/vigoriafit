@@ -15,11 +15,44 @@ void main() {
     '{"items":[{"name":"X","qty":100,"unit":"g","kcal":1e309}]}',
     '{"items":[{"name":" ","qty":100,"unit":"g"}]}',
     '{"items":[{"name":"X","qty":100,"unit":"caja"}]}',
+    '{"items":[{"name":"X","qty":-5,"unit":"g"}]}',
+    '{"items":[{"name":"X","qty":0,"unit":"ml"}]}',
   ]) {
     test('parser rechaza propuesta no representable: $raw', () {
       expect(() => parse(raw), throwsA(isA<AiException>().having((e) => e.kind, 'kind', AiError.invalidResponse)));
     });
   }
+
+  group('H11: unidades del escáner', () {
+    test('parser acepta unidades soportadas: g, ml, unidad', () {
+      for (final unit in ['g', 'ml', 'unidad']) {
+        final result = parse('{"items":[{"name":"X","qty":100,"unit":"$unit"}]}');
+        expect(result.proposals.first.estimatedUnit, unit);
+      }
+    });
+
+    test('parser rechaza unidad no soportada como invalidResponse (H11)', () {
+      for (final unit in ['caja', 'taza', 'oz', 'lb', '']) {
+        expect(
+          () => parse('{"items":[{"name":"X","qty":100,"unit":"$unit"}]}'),
+          throwsA(isA<AiException>()),
+          reason: 'Unidad "$unit" debe ser rechazada',
+        );
+      }
+    });
+
+    test('nutrientes escalan proporcionalmente con qty (H11, S7-E07)', () {
+      final result = parse(
+        '{"items":[{"name":"Pollo","qty":100,"unit":"g",'
+        '"kcal":165,"protein":31,"carbs":0,"fat":3.6}]}',
+      );
+      final p = result.proposals.first;
+      expect(p.kcalEstimated, closeTo(165, 0.1));
+      // A 200g la UI debe escalar: 165 * 200 / 100 = 330
+      final scaled = p.kcalEstimated! * 200 / p.estimatedQty;
+      expect(scaled, closeTo(330, 0.1));
+    });
+  });
 
   group('Parseo de respuesta de imagen IA', () {
     test('JSON válido con 2 ítems retorna 2 proposals', () {

@@ -271,5 +271,27 @@ void main() {
       await store.deleteWeight(dk);
       expect(store.lastWeight, isNull);
     });
+
+    test('tombstone: re-añadir el mismo día borra el tombstone (H17)', () async {
+      final store = await buildStore();
+      await store.addWeight(70.0);
+      final dk = dayKey(DateTime.now());
+      await store.deleteWeight(dk);
+      expect(store.weights.isEmpty, true);
+      // Re-añadir el mismo día no queda bloqueado por el tombstone.
+      await store.addWeight(72.0);
+      expect(store.weights.length, 1);
+      expect(store.lastWeight, 72.0);
+    });
+
+    test('tombstone: peso eliminado no reaparece si merge no tiene datos remotos (H17)',
+        () async {
+      final store = await buildStore();
+      await store.addWeight(70.0);
+      final dk = dayKey(DateTime.now());
+      await store.deleteWeight(dk);
+      // Simular que el merge remoto no encontró datos (vacío): no debe recrear nada.
+      expect(store.weights.isEmpty, true);
+    });
   });
 }

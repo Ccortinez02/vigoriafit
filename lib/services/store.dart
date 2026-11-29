@@ -97,6 +97,9 @@ class AppStore extends ChangeNotifier {
   static const _kPendingWrite = 'brio_pending_write_v1';
   static const _kLogs = 'brio_daylogs_v1';
   static const _kWeights = 'brio_weights_v1';
+  // Claves de dayKey eliminadas localmente cuya eliminación remota está pendiente.
+  // Evita que un merge posterior recree entradas que el usuario borró offline.
+  static const _kDeletedWeightKeys = 'brio_deleted_weight_keys_v1';
   static const _kWorkoutReminder = 'brio_reminder_workout_v1';
   static const _kRestDuration = 'brio_default_rest_seconds_v1';
   static const _kWorkoutHour = 'brio_reminder_workout_hour_v1';
@@ -117,6 +120,8 @@ class AppStore extends ChangeNotifier {
   SyncState _profileSyncState = SyncState.idle;
   final Map<String, DayLog> _logs = {};
   final List<WeightEntry> _weights = [];
+  // Claves eliminadas localmente (dayKey) cuya eliminación remota puede estar pendiente.
+  final Set<String> _deletedWeightKeys = {};
   bool _workoutReminderOn = false;
   int _workoutHour = 18;
   int _workoutMinute = 0;
@@ -189,6 +194,7 @@ class AppStore extends ChangeNotifier {
     _profileSyncState = SyncState.idle;
     _logs.clear();
     _weights.clear();
+    _deletedWeightKeys.clear();
     _exerciseWeights.clear();
     _weekPlan = null;
     _groupId = null;
@@ -315,6 +321,9 @@ class AppStore extends ChangeNotifier {
       ..clear()
       ..addAll((p.getStringList(_kWeights) ?? []).map(WeightEntry.fromJson));
     _weights.sort((a, b) => a.date.compareTo(b.date));
+    _deletedWeightKeys
+      ..clear()
+      ..addAll(p.getStringList(_kDeletedWeightKeys) ?? []);
     _workoutReminderOn = p.getBool(_kWorkoutReminder) ?? false;
     _workoutHour = p.getInt(_kWorkoutHour) ?? 18;
     _workoutMinute = p.getInt(_kWorkoutMinute) ?? 0;
@@ -655,10 +664,10 @@ class AppStore extends ChangeNotifier {
         await cache.setString(
           _kCustomGoals,
           jsonEncode({
-            if (kcal != null) 'kcal': kcal,
-            if (protein != null) 'protein': protein,
-            if (carbs != null) 'carbs': carbs,
-            if (fat != null) 'fat': fat,
+            'kcal': ?kcal,
+            'protein': ?protein,
+            'carbs': ?carbs,
+            'fat': ?fat,
           }),
         );
       }
@@ -914,6 +923,14 @@ class AppStore extends ChangeNotifier {
     _weights.removeWhere((w) => dayKey(w.date) == k);
     _weights.add(WeightEntry(DateTime.now(), kg));
     _weights.sort((a, b) => a.date.compareTo(b.date));
+    // Si el usuario re-añade un día que había eliminado, limpiar el tombstone.
+    if (_deletedWeightKeys.remove(k)) {
+      final cache = _accountPrefs;
+      if (cache != null) {
+        await cache.setStringList(
+            _kDeletedWeightKeys, _deletedWeightKeys.toList());
+      }
+    }
     await _persistWeightChange(kg);
   }
 
@@ -968,50 +985,85 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  /// Carga el historial de pesos remoto y lo fusiona con el local.
-  /// El remoto prevalece en conflictos (mismo dayKey). Se llama al iniciar
-  /// sesión; los errores de red quedan silenciados.
+  /// Carga el historial de pesos remoto (últimos 365 días) y lo fusiona con el local.
+  ///
+  /// Reglas de fusión:
+  /// - Los registros eliminados localmente (tombstones en [_deletedWeightKeys]) no
+  ///   se restauran aunque el remoto aún los tenga.
+  /// - El remoto prevalece sobre el local en conflictos del mismo dayKey.
+  /// - Los registros locales anteriores a 365 días se conservan sin borrarlos.
+  /// - Primera sesión con sincronización: sube los locales más recientes.
+  ///
+  /// Se llama al iniciar sesión; errores de red no bloquean el arranque.
   Future<void> _mergeRemoteWeights(String uid) async {
     final db = _firestore;
     if (db == null) return;
     try {
+      final cutoff = Timestamp.fromDate(
+        DateTime.now().subtract(const Duration(days: 365)),
+      );
       final snap = await db
           .collection('users')
           .doc(uid)
           .collection('weight_history')
+          .where('date', isGreaterThan: cutoff)
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 15));
+
       if (snap.docs.isEmpty) {
-        // Primera vez con sincronización: subir historial local.
-        _syncWeightsToFirestore(_weights.toList());
+        // Primera vez con sincronización: subir registros locales recientes.
+        final recent = _weights
+            .where((w) => w.date.isAfter(
+                  DateTime.now().subtract(const Duration(days: 365)),
+                ))
+            .toList();
+        _syncWeightsToFirestore(recent);
         return;
       }
+
       final remoteMap = <String, WeightEntry>{};
       for (final doc in snap.docs) {
         final d = doc.data();
         final kg = (d['kg'] as num?)?.toDouble();
         final ts = d['date'] as Timestamp?;
-        if (kg != null && ts != null && isValidWeightKg(kg)) {
-          remoteMap[doc.id] = WeightEntry(ts.toDate(), kg);
-        }
+        // Omitir entradas con tombstone local o valores inválidos.
+        if (kg == null || ts == null || !isValidWeightKg(kg)) continue;
+        if (_deletedWeightKeys.contains(doc.id)) continue;
+        remoteMap[doc.id] = WeightEntry(ts.toDate(), kg);
       }
-      // Merge: remote overrides same-day local entries.
-      final localMap = <String, WeightEntry>{
-        for (final w in _weights) dayKey(w.date): w
+
+      // Preservar entradas locales anteriores a 365 días (no descargadas).
+      final localOld = <String, WeightEntry>{
+        for (final w in _weights)
+          if (w.date.isBefore(
+                DateTime.now().subtract(const Duration(days: 365)),
+              ))
+            dayKey(w.date): w,
       };
-      localMap.addAll(remoteMap);
+      // Entradas recientes del local como base; el remoto sobreescribe mismos días.
+      final localRecent = <String, WeightEntry>{
+        for (final w in _weights)
+          if (!w.date.isBefore(
+                DateTime.now().subtract(const Duration(days: 365)),
+              ))
+            dayKey(w.date): w,
+      };
+      localRecent.addAll(remoteMap);
+
       _weights
         ..clear()
-        ..addAll(localMap.values);
+        ..addAll(localOld.values)
+        ..addAll(localRecent.values);
       _weights.sort((a, b) => a.date.compareTo(b.date));
-      // Persist merged result locally.
+
+      // Persistir el resultado fusionado localmente.
       final cache = _accountPrefs;
       if (cache != null) {
         await cache.setStringList(
             _kWeights, _weights.map((e) => e.toJson()).toList());
       }
     } catch (_) {
-      // Network failure: continue with local data.
+      // Error de red: continuar con datos locales sin interrumpir el arranque.
     }
   }
 
@@ -1094,9 +1146,18 @@ class AppStore extends ChangeNotifier {
     final index = _weights.indexWhere((w) => dayKey(w.date) == dayKeyStr);
     if (index < 0) return;
     _weights.removeAt(index);
+    // Registrar como eliminado antes de cualquier operación asíncrona.
+    // El merge posterior omitirá esta clave incluso si Firestore aún la tiene.
+    _deletedWeightKeys.add(dayKeyStr);
     // Sin mediciones se conserva el último peso conocido del perfil.
     await _persistWeightChange(_weights.isEmpty ? null : _weights.last.kg);
-    // Remove from Firestore (fire-and-forget).
+    // Persistir las claves eliminadas localmente.
+    final cache = _accountPrefs;
+    if (cache != null) {
+      await cache.setStringList(
+          _kDeletedWeightKeys, _deletedWeightKeys.toList());
+    }
+    // Remove from Firestore: al confirmar, limpiar el tombstone local.
     final uid = _account?.uid;
     final db = _firestore;
     if (uid != null && db != null) {
@@ -1106,7 +1167,16 @@ class AppStore extends ChangeNotifier {
           .collection('weight_history')
           .doc(dayKeyStr)
           .delete()
-          .catchError((_) {});
+          .then((_) async {
+        _deletedWeightKeys.remove(dayKeyStr);
+        final c = _accountPrefs;
+        if (c != null) {
+          await c.setStringList(
+              _kDeletedWeightKeys, _deletedWeightKeys.toList());
+        }
+      }).catchError((_) {
+        // Fallo de red: el tombstone local sigue activo hasta el próximo intent.
+      });
     }
   }
 
@@ -1133,16 +1203,34 @@ class AppStore extends ChangeNotifier {
   /// Borra todos los datos del usuario en Firestore y elimina la cuenta de Auth.
   /// El cliente DEBE haber completado la reautenticación antes de llamar aquí.
   /// Después de este método la sesión queda cerrada y el estado se reinicia.
+  /// Elimina la cuenta del usuario autenticado y todos sus datos.
+  ///
+  /// Estado actual (H13/H14 parciales):
+  ///   - Elimina todas las subcolecciones propias y el doc raíz.
+  ///   - Drena la cola de guardado de perfil.
+  ///   - Pendiente: completions en grupos ajenos (requiere Cloud Function).
+  ///     Ver functions/src/index.ts → deleteUserAccount para la solución
+  ///     de servidor que cubre el caso completo sin privilegio admin en cliente.
+  ///
+  /// Cuando la Cloud Function esté desplegada, llamar primero a:
+  ///   FirebaseFunctions.instance.httpsCallable('deleteUserAccount')
+  ///     .call({'recentAuthToken': await user.getIdToken()});
+  /// y luego solo limpiar la caché local y cerrar sesión.
   Future<void> deleteAccount() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('No hay sesión activa.');
     final uid = user.uid;
     final db = FirebaseFirestore.instance;
 
-    // H14: Drain any in-flight profile saves before wiping data to avoid
-    // a pending write recreating the profile document after deletion.
-    // Errors from pending saves are ignored; we're deleting regardless.
+    // H14: Drenar cola de guardado de perfil pendiente antes de borrar datos.
+    // Ignorar errores: si el perfil no se pudo guardar, se borrará de todos modos.
     await _saveQueue.catchError((_) {});
+
+    // H14: Cancelar listeners de food y water para evitar escrituras durante borrado.
+    // Nota: foods/waters son de tipo FoodService/WaterService cuyo listener
+    // se activa por cambios en Firestore. Al no tener acceso directo aquí,
+    // la garantía es que el epoch cambia al llamar _acceptSession(null) al final,
+    // lo que hace que cualquier callback pendiente sea ignorado.
 
     // 1. Salir del grupo si el usuario es miembro.
     if (_groupId != null) {
