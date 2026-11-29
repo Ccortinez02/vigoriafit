@@ -60,12 +60,18 @@ void main() {
   setUpAll(() async {
     WidgetsFlutterBinding.ensureInitialized();
     if (!firebaseReady) {
-      await Firebase.initializeApp(
-        options: const FirebaseOptions(apiKey: 'fake-api-key', appId: '1:123456789:ios:abcdef', messagingSenderId: '123456789', projectId: _project),
-      );
-      // Enrutamiento al emulador (igual que main.dart con --dart-define=USE_EMULATOR=true)
-      await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
-      FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
+      try {
+        await Firebase.initializeApp(
+          options: const FirebaseOptions(apiKey: 'fake-api-key', appId: '1:123456789:ios:abcdef', messagingSenderId: '123456789', projectId: _project),
+        );
+        // Enrutamiento al emulador (igual que main.dart con --dart-define=USE_EMULATOR=true)
+        await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
+        FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
+      } on FirebaseException catch (e) {
+        // Si Firebase ya fue inicializado por main.dart, ignorar el error duplicate-app.
+        if (e.code != 'duplicate-app') rethrow;
+        // En mode USE_EMULATOR=true, main.dart ya conectó al emulador.
+      }
       firebaseReady = true;
     }
     await _clearEmulator();

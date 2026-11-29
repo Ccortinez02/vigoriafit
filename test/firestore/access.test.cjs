@@ -464,3 +464,46 @@ test('R3-límite: elemento en índice 4 inválido es rechazado (límite validado
   await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx4-invalid'),
     {...base, exercisesSnapshot:list}));
 });
+
+// R3 — ÍNDICES 5-29 (vulnerabilidad documentada)
+// Los índices 5-29 NO son validados por las reglas Firestore (límite 1000 expresiones).
+// Estos tests CONFIRMAN la vulnerabilidad para que sea corregida en Cloud Functions.
+
+test('R3-vuln: índice 5 inválido ES ACEPTADO por reglas Firestore (vulnerabilidad conocida)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list = validEx(10);
+  list[5] = {id:'bad5', name:'Malo', sets:0};  // sets:0 es inválido
+  // ESTO DEBERÍA FALLAR pero PASA — la regla no valida índice 5
+  // Este test documenta la vulnerabilidad: las reglas permiten ejercicios inválidos en pos 5+
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-idx5-bypass'),
+    {...base, exercisesSnapshot:list}));
+  // La validación REAL debe ocurrir en Cloud Functions antes del deploy productivo
+});
+
+test('R3-vuln: índice 9 (décimo) inválido ES ACEPTADO (vulnerabilidad)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list = validEx(10);
+  list[9] = {id:'bad9', name:'Malo', sets:-1};  // inválido
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-idx9-bypass'),
+    {...base, exercisesSnapshot:list}));
+});
+
+test('R3-vuln: último índice de lista de 30 inválido ES ACEPTADO (vulnerabilidad)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list = validEx(30);
+  list[29] = {id:'bad29', name:'Malo', sets:'string'};  // inválido
+  await assertSucceeds(setDoc(doc(client,'groups/g1/assignments/r3-idx29-bypass'),
+    {...base, exercisesSnapshot:list}));
+});

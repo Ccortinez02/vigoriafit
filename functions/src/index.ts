@@ -176,6 +176,54 @@ async function deleteUserGroupInvites(uid: string): Promise<number> {
   return snap.docs.length;
 }
 
+// ── Validación R3 completa (índices 5-29 no cubiertos por Firestore Rules) ──
+
+function isValidExerciseElement(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const ex = e as Record<string, unknown>;
+  const allowed = new Set(["id", "name", "sets", "reps", "restSecs", "notes"]);
+  const required = ["id", "name", "sets"];
+  if (!required.every((k) => k in ex)) return false;
+  if (!Object.keys(ex).every((k) => allowed.has(k))) return false;
+  if (typeof ex.id !== "string" || (ex.id as string).length > 128) return false;
+  if (typeof ex.name !== "string" || (ex.name as string).length < 1) return false;
+  if (typeof ex.sets !== "number" || !Number.isInteger(ex.sets) || ex.sets < 1 || ex.sets > 50) return false;
+  if ("reps" in ex && (typeof ex.reps !== "number" || !Number.isInteger(ex.reps) || (ex.reps as number) < 1)) return false;
+  if ("restSecs" in ex && (typeof ex.restSecs !== "number" || !Number.isInteger(ex.restSecs) || (ex.restSecs as number) < 0)) return false;
+  if ("notes" in ex && (typeof ex.notes !== "string" || (ex.notes as string).length > 500)) return false;
+  return true;
+}
+
+/**
+ * Trigger Firestore: valida todos los ejercicios de una asignación (índices 0-29).
+ * Complementa las Firestore Security Rules que solo cubren índices 0-4 por el
+ * límite de 1000 expresiones del evaluador. Si la validación falla, el documento
+ * es eliminado inmediatamente.
+ */
+export const validateAssignment = functionsV1
+  .region("us-central1")
+  .firestore.document("groups/{gid}/assignments/{aid}")
+  .onCreate(async (snap, context) => {
+    const data = snap.data();
+    const exercises: unknown[] = data?.exercisesSnapshot ?? [];
+
+    if (!Array.isArray(exercises) || exercises.length > 30) {
+      functions.logger.warn(`validateAssignment: lista inválida gid=${context.params.gid} aid=${context.params.aid} len=${exercises.length}`);
+      await snap.ref.delete();
+      return;
+    }
+
+    for (let i = 5; i < exercises.length; i++) {
+      if (!isValidExerciseElement(exercises[i])) {
+        functions.logger.warn(`validateAssignment: ejercicio inválido en índice ${i} gid=${context.params.gid} aid=${context.params.aid}`);
+        await snap.ref.delete();
+        return;
+      }
+    }
+
+    functions.logger.info(`validateAssignment: OK gid=${context.params.gid} aid=${context.params.aid} exercises=${exercises.length}`);
+  });
+
 // ── Función principal: HTTPS callable ────────────────────────────────────
 
 export const deleteUserAccount = functions.https.onCall<
