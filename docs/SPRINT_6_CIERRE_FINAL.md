@@ -270,7 +270,7 @@ Ninguna para Sprint 6 puro. Las colecciones nuevas (`deletionLocks`, `userGroupM
 
 | Campo | Valor |
 |---|---|
-| Commit definitivo | `792ea6a` (base) → ver commit de validaciones locales 2026-11-30 |
+| Commit definitivo | `1cde893` (fix(S6): validaciones locales completas — 9/9 integration tests, recorrido simulador) |
 | Commit previo validado | `f1816be` (fix(S6): corrección D1-D3) · `b2c2fd0` (closure original) |
 | Rama | `ccortinez/remediacion-s678` |
 | Tag checkpoint | `checkpoint/sprint6-inicio` |
