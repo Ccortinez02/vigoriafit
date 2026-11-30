@@ -136,9 +136,13 @@ class AppStore extends ChangeNotifier {
   final Set<String> _deletedWeightKeys = {};
   // Claves añadidas/editadas explícitamente en este dispositivo, aún no confirmadas por Firestore.
   final Set<String> _pendingWeightKeys = {};
-  // Versión monotónica por dayKey para detectar escrituras superpuestas (ABA) y cambios de cuenta.
-  // No persiste: solo protege operaciones en vuelo dentro de la sesión actual.
-  final Map<String, int> _pendingWeightVersions = {};
+  // Contador global de operaciones de escritura. NUNCA se resetea (ni en cambio de cuenta
+  // ni en deleteWeight): garantiza que al pasar A→B→A o delete+re-add siempre se asigne
+  // un número mayor que cualquier operación anterior en vuelo.
+  int _writeSeq = 0;
+  // Mapa dayKey → seq de la última operación enviada para esa clave.
+  // Se limpia en cada cambio de cuenta (junto con _pendingWeightKeys).
+  final Map<String, int> _lastWriteSeq = {};
   bool _workoutReminderOn = false;
   int _workoutHour = 18;
   int _workoutMinute = 0;
@@ -215,7 +219,7 @@ class AppStore extends ChangeNotifier {
     _weights.clear();
     _deletedWeightKeys.clear();
     _pendingWeightKeys.clear();
-    _pendingWeightVersions.clear();
+    _lastWriteSeq.clear();   // _writeSeq global no se resetea: garantía A→B→A
     _exerciseWeights.clear();
     _weekPlan = null;
     _groupId = null;
@@ -985,7 +989,7 @@ class AppStore extends ChangeNotifier {
     }
     // Marcar como escritura pendiente para distinguirla de caché descargada.
     _pendingWeightKeys.add(k);
-    _pendingWeightVersions[k] = (_pendingWeightVersions[k] ?? 0) + 1;
+    _lastWriteSeq[k] = ++_writeSeq;
     final pendingCache = _accountPrefs;
     if (pendingCache != null) {
       await pendingCache.setStringList(
@@ -1040,10 +1044,12 @@ class AppStore extends ChangeNotifier {
         .collection('weight_history');
     for (final e in entries) {
       final dk = dayKey(e.date);
-      // Capturar identidad de sesión y versión antes del gap asíncrono de red.
-      // Esto permite detectar escrituras superpuestas (ABA) y cambios de cuenta.
+      // Capturar uid y número de secuencia ANTES del gap asíncrono de red.
+      // _writeSeq nunca se resetea: incluso A→B→A o delete+re-add producen
+      // un seq mayor que cualquier operación anterior en vuelo.
       final capturedUid = uid;
-      final capturedVersion = _pendingWeightVersions[dk] ?? 0;
+      _lastWriteSeq.putIfAbsent(dk, () => ++_writeSeq);
+      final capturedSeq = _lastWriteSeq[dk]!;
       col.doc(dk).set({
         'kg': e.kg,
         'date': Timestamp.fromDate(e.date),
@@ -1051,9 +1057,9 @@ class AppStore extends ChangeNotifier {
       }).then((_) async {
         // Confirmar solo si esta operación sigue siendo la vigente para esta cuenta.
         if (_account?.uid != capturedUid) return;
-        if ((_pendingWeightVersions[dk] ?? 0) != capturedVersion) return;
+        if ((_lastWriteSeq[dk] ?? -1) != capturedSeq) return;
         if (_pendingWeightKeys.remove(dk)) {
-          _pendingWeightVersions.remove(dk);
+          _lastWriteSeq.remove(dk);
           final cache = _accountPrefs;
           if (cache != null) {
             await cache.setStringList(
@@ -1118,11 +1124,14 @@ class AppStore extends ChangeNotifier {
             await cache.setStringList(
                 _kWeights, _weights.map((e) => e.toJson()).toList());
           }
-          // Subir entradas pendientes al remoto.
+          // Subir entradas pendientes al remoto (asignar seq nuevo para re-uploads).
           final pending = _weights
               .where((w) => _pendingWeightKeys.contains(dayKey(w.date)))
               .toList();
-          if (pending.isNotEmpty) _syncWeightsToFirestore(pending);
+          if (pending.isNotEmpty) {
+            for (final w in pending) { _lastWriteSeq[dayKey(w.date)] = ++_writeSeq; }
+            _syncWeightsToFirestore(pending);
+          }
         } else {
           // Primera sincronización: marcar entradas recientes como pendientes antes
           // de subir. Si las escrituras fallan, el siguiente merge (syncedOnce=true
@@ -1131,7 +1140,7 @@ class AppStore extends ChangeNotifier {
           for (final w in recent) {
             final k = dayKey(w.date);
             _pendingWeightKeys.add(k);
-            _pendingWeightVersions[k] = (_pendingWeightVersions[k] ?? 0) + 1;
+            _lastWriteSeq[k] = ++_writeSeq;
           }
           if (cache != null) {
             await cache.setStringList(
@@ -1176,7 +1185,7 @@ class AppStore extends ChangeNotifier {
       }
       // Claves pending no encontradas en _weights locales: ya eliminadas.
       _pendingWeightKeys.removeWhere((k) => !stillPending.contains(k));
-      _pendingWeightVersions.removeWhere((k, _) => !stillPending.contains(k));
+      _lastWriteSeq.removeWhere((k, _) => !stillPending.contains(k));
       if (cache != null) {
         await cache.setStringList(
             _kPendingWeightKeys, _pendingWeightKeys.toList());
@@ -1197,11 +1206,12 @@ class AppStore extends ChangeNotifier {
         await cache.setBool(_kWeightsSyncedOnce, true);
       }
 
-      // Sincronizar pendientes que el remoto aún no tiene.
+      // Sincronizar pendientes que el remoto aún no tiene (asignar seq nuevo).
       if (stillPending.isNotEmpty) {
         final toSync = _weights
             .where((w) => stillPending.contains(dayKey(w.date)))
             .toList();
+        for (final w in toSync) { _lastWriteSeq[dayKey(w.date)] = ++_writeSeq; }
         _syncWeightsToFirestore(toSync);
       }
     } catch (_) {
@@ -1335,8 +1345,7 @@ class AppStore extends ChangeNotifier {
     _weights[i] = WeightEntry(_weights[i].date, newKg);
     // Marcar como escritura pendiente.
     _pendingWeightKeys.add(dayKeyStr);
-    _pendingWeightVersions[dayKeyStr] =
-        (_pendingWeightVersions[dayKeyStr] ?? 0) + 1;
+    _lastWriteSeq[dayKeyStr] = ++_writeSeq;
     final pendingCache = _accountPrefs;
     if (pendingCache != null) {
       await pendingCache.setStringList(
@@ -1351,7 +1360,7 @@ class AppStore extends ChangeNotifier {
     _weights.removeAt(index);
     // Ya no es una escritura pendiente: persistir inmediatamente.
     _pendingWeightKeys.remove(dayKeyStr);
-    _pendingWeightVersions.remove(dayKeyStr);
+    _lastWriteSeq.remove(dayKeyStr);  // _writeSeq no se resetea
     // Registrar como eliminado antes de cualquier operación asíncrona.
     // El merge posterior omitirá esta clave incluso si Firestore aún la tiene.
     _deletedWeightKeys.add(dayKeyStr);
