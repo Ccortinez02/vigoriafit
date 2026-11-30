@@ -41,10 +41,15 @@ service cloud.firestore {
         && d.totalSeries is int && d.totalSeries >= 0 && d.totalSeries <= 500;
     }
     // notDeleting: impide nuevas escrituras del cliente mientras la Cloud Function
-    // deleteUserAccount tiene una eliminación en progreso.
+    // deleteUserAccount tiene una eliminación en progreso O después de completarla.
+    // deletionLocks/{uid} es un tombstone permanente escrito por la CF antes de
+    // iniciar la eliminación. Sobrevive al borrado de users/{uid} y bloquea la
+    // recreación de datos con credenciales expiradas aún válidas localmente.
+    // Nota: exists() en reglas omite las reglas del documento destino.
     function notDeleting(uid) {
-      return !exists(/databases/$(database)/documents/users/$(uid))
-          || !get(/databases/$(database)/documents/users/$(uid)).data.get('deletionInProgress', false);
+      return !exists(/databases/$(database)/documents/deletionLocks/$(uid))
+          && (!exists(/databases/$(database)/documents/users/$(uid))
+              || !get(/databases/$(database)/documents/users/$(uid)).data.get('deletionInProgress', false));
     }
     match /users/{uid} {
       allow get: if owner(uid);
@@ -260,6 +265,24 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.trainerId == request.auth.uid
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.code == code;
+    }
+    // deletionLocks/{uid}: tombstone permanente escrito exclusivamente por la CF Admin SDK.
+    // Bloquea recreación de datos de usuario eliminado mediante notDeleting().
+    // El cliente no puede leer ni escribir; exists() en reglas omite esta restricción.
+    match /deletionLocks/{uid} {
+      allow read, write: if false;
+    }
+    // userGroupMemberships/{uid}: índice de grupos al que el usuario pertenece.
+    // Escrito por el cliente al unirse a grupos; leído por la CF para limpiar
+    // membresías históricas sin campo userId.
+    match /userGroupMemberships/{uid} {
+      allow get: if owner(uid);
+      allow list: if false;
+      allow create, update: if owner(uid)
+        && request.resource.data.keys().hasOnly(['groupIds', 'updatedAt'])
+        && request.resource.data.groupIds is list
+        && request.resource.data.groupIds.size() <= 50;
+      allow delete: if owner(uid);
     }
     match /{document=**} { allow read, write: if false; }
   }

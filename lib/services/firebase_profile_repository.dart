@@ -62,8 +62,12 @@ class FirebaseProfileRepository implements ProfileRepository {
                 'updatedAt': FieldValue.serverTimestamp(),
               });
             }
-            base = (a.exists ? a.data() : null) ?? {..._basic(initial), 'onboarded': false};
-            private = (b.exists ? b.data() : null) ?? _private(initial);
+            // SDK iOS emulador puede retornar exists=true con data()={} dentro de la
+            // transacción para docs inexistentes; verificar también isNotEmpty.
+            final aData = a.exists ? a.data() : null;
+            final bData = b.exists ? b.data() : null;
+            base = (aData != null && aData.isNotEmpty ? aData : null) ?? {..._basic(initial), 'onboarded': false};
+            private = (bData != null && bData.isNotEmpty ? bData : null) ?? _private(initial);
           })
           .timeout(const Duration(seconds: 20));
     }
@@ -73,8 +77,9 @@ class FirebaseProfileRepository implements ProfileRepository {
     // H16: Role is determined solely by the Firebase Auth custom claim 'trainer'.
     // Email-based role check removed: it granted UI access without server authorization.
     final isTrainer = token.claims?['trainer'] == true;
+    final merged = {...base!, ...private!};
     return AccountProfile(
-      Profile.fromMap({...base!, ...private!}),
+      Profile.fromMap(merged),
       onboarded: base!['onboarded'] == true,
       trainer: isTrainer,
     );

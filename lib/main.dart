@@ -59,7 +59,7 @@ void main() async {
           const Settings(persistenceEnabled: false, cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED);
       FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
       FirebaseFunctions.instanceFor(region: 'us-central1')
-          .useFunctionsEmulator('localhost', 5001);
+          .useFunctionsEmulator('127.0.0.1', 5001);
       // Aplicar flags de prueba ANTES de cargar el perfil para que el estado
       // de red esté listo cuando _restoreAccount empiece a llamar a Firestore.
       await DebugNetworkController.applyStartupFlags();

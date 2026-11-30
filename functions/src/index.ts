@@ -118,17 +118,37 @@ async function deleteUserCompletions(uid: string): Promise<number> {
 }
 
 async function deleteUserMemberships(uid: string): Promise<number> {
-  // collection group query por FieldPath.documentId() no funciona con UIDs simples
-  // (Firestore exige ruta completa para collection groups). Usamos el campo userId.
-  const snap = await db
-    .collectionGroup("members")
-    .where("userId", "==", uid)
-    .get();
-  if (snap.empty) return 0;
-  const batch = db.batch();
-  snap.docs.forEach((doc) => batch.delete(doc.ref));
-  await batch.commit();
-  return snap.docs.length;
+  // 1. Membresías modernas: documentos con campo userId == uid.
+  const modernSnap = await db.collectionGroup("members").where("userId", "==", uid).get();
+
+  // 2. Membresías históricas: el doc ID es el UID pero sin campo userId.
+  //    Se usa un índice persistente en userGroupMemberships/{uid} que el cliente
+  //    mantiene al unirse a grupos. Permite eliminar por ruta explícita.
+  const indexRef = db.collection("userGroupMemberships").doc(uid);
+  const indexSnap = await indexRef.get();
+  const historicalGroupIds: string[] = indexSnap.exists
+    ? ((indexSnap.data()?.groupIds as string[]) ?? [])
+    : [];
+
+  // Deduplicar por ruta completa para evitar doble-delete en caso de solapamiento.
+  const toDelete = new Map<string, FirebaseFirestore.DocumentReference>();
+  modernSnap.docs.forEach((doc) => toDelete.set(doc.ref.path, doc.ref));
+  for (const gid of historicalGroupIds) {
+    const ref = db.collection("groups").doc(gid).collection("members").doc(uid);
+    toDelete.set(ref.path, ref);
+  }
+  // Eliminar también el índice en sí.
+  if (indexSnap.exists) toDelete.set(indexRef.path, indexRef);
+
+  if (toDelete.size === 0) return 0;
+
+  const refs = [...toDelete.values()];
+  for (let i = 0; i < refs.length; i += BATCH_SIZE) {
+    const batch = db.batch();
+    refs.slice(i, i + BATCH_SIZE).forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+  return toDelete.size;
 }
 
 /**
@@ -437,6 +457,13 @@ export const deleteUserAccount = functions.https.onCall<
       // Fase 1: Marcar inicio (idempotente: si ya está marcado, no tocar).
       if (!isResume || phase === "started") {
         if (!isResume) {
+          // Escribir lock permanente ANTES de modificar el doc de usuario.
+          // Sobrevive la eliminación del doc raíz; bloquea recreación de perfil
+          // mediante reglas de Firestore (notDeleting comprueba esta colección).
+          await db.collection("deletionLocks").doc(uid).set({
+            createdAt: FieldValue.serverTimestamp(),
+            requestedBy: uid,
+          });
           const state: DeletionState = {
             deletionInProgress: true,
             deletionPhase: "started",
@@ -541,6 +568,12 @@ export const deleteUserAccount = functions.https.onCall<
 export const onUserDeleted = functionsV1.auth.user().onDelete(async (user) => {
   const uid = user.uid;
   functions.logger.info(`onUserDeleted: limpieza residual uid=${uid}`);
+
+  // Asegurar que el lock permanente existe aunque deleteUserAccount no lo haya creado.
+  await db.collection("deletionLocks").doc(uid).set({
+    createdAt: FieldValue.serverTimestamp(),
+    source: "auth_trigger",
+  }, { merge: true });
 
   const userRef = db.collection("users").doc(uid);
 

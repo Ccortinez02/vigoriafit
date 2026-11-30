@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:cloud_functions/cloud_functions.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -81,6 +83,8 @@ class AppStore extends ChangeNotifier {
   Future<void> _saveQueue = Future<void>.value();
   bool _sessionInitialized = false;
   String? _sessionError;
+  Future<void>? _mergeWeightsFuture;
+  bool _deletionStarted = false;
   String? get sessionError => _sessionError;
   String? get currentUid => _account?.uid;
 
@@ -209,6 +213,7 @@ class AppStore extends ChangeNotifier {
     _loaded = false;
     _notifiedAchievements = {};
     _sessionError = null;
+    _deletionStarted = false;
     sessions.clearForUser();
     foods.clearForUser();
     waters.clearForUser();
@@ -232,7 +237,10 @@ class AppStore extends ChangeNotifier {
         if (epoch != _epoch) return;
         await _runMigrationIfNeeded(p, user.uid);
         // Merge remote weight history (H17): won't block startup if offline.
-        unawaited(_mergeRemoteWeights(user.uid));
+        // No iniciar si la eliminación de cuenta ya fue solicitada.
+        if (!_deletionStarted) {
+          _mergeWeightsFuture = _mergeRemoteWeights(user.uid, _epoch);
+        }
         final hasPending = p.getBool(_kPendingWrite) ?? false;
         if (!hasPending) {
           // Sin escritura pendiente: el remoto es la fuente de verdad.
@@ -390,9 +398,22 @@ class AppStore extends ChangeNotifier {
       await p.setString(_kGroupId, groupId);
       await p.setString(_kGroupCode, code);
     });
+    // Mantener índice de membresías para limpiar membresías históricas en deleteAccount.
+    final uid = _account?.uid;
+    final db = _firestore;
+    if (uid != null && db != null) {
+      db.collection('userGroupMemberships').doc(uid).set(
+        {
+          'groupIds': FieldValue.arrayUnion([groupId]),
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      ).catchError((_) {});
+    }
   }
 
   Future<void> leaveGroup() async {
+    final gid = _groupId;
     _groupId = null;
     _groupCode = null;
     notifyListeners();
@@ -400,6 +421,15 @@ class AppStore extends ChangeNotifier {
       await p.remove(_kGroupId);
       await p.remove(_kGroupCode);
     });
+    // Actualizar índice de membresías.
+    final uid = _account?.uid;
+    final db = _firestore;
+    if (uid != null && db != null && gid != null) {
+      db.collection('userGroupMemberships').doc(uid).update({
+        'groupIds': FieldValue.arrayRemove([gid]),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }).catchError((_) {});
+    }
   }
 
   // ── Progreso por ejercicio (sobrecarga progresiva) ─────────────────────────
@@ -970,7 +1000,7 @@ class AppStore extends ChangeNotifier {
   void _syncWeightsToFirestore(List<WeightEntry> entries) {
     final uid = _account?.uid;
     final db = _firestore;
-    if (uid == null || db == null) return;
+    if (uid == null || db == null || _deletionStarted) return;
     final col = db
         .collection('users')
         .doc(uid)
@@ -995,9 +1025,11 @@ class AppStore extends ChangeNotifier {
   /// - Primera sesión con sincronización: sube los locales más recientes.
   ///
   /// Se llama al iniciar sesión; errores de red no bloquean el arranque.
-  Future<void> _mergeRemoteWeights(String uid) async {
+  Future<void> _mergeRemoteWeights(String uid, int sessionEpoch) async {
     final db = _firestore;
     if (db == null) return;
+    // Salir inmediatamente si la sesión cambió o la eliminación está en curso.
+    if (_deletionStarted || _epoch != sessionEpoch) return;
     try {
       final cutoff = Timestamp.fromDate(
         DateTime.now().subtract(const Duration(days: 365)),
@@ -1009,6 +1041,9 @@ class AppStore extends ChangeNotifier {
           .where('date', isGreaterThan: cutoff)
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 15));
+
+      // Verificar validez de sesión tras el gap asíncrono de red.
+      if (_deletionStarted || _epoch != sessionEpoch) return;
 
       if (snap.docs.isEmpty) {
         // Primera vez con sincronización: subir registros locales recientes.
@@ -1049,6 +1084,9 @@ class AppStore extends ChangeNotifier {
             dayKey(w.date): w,
       };
       localRecent.addAll(remoteMap);
+
+      // Verificar nuevamente antes de modificar estado en memoria.
+      if (_deletionStarted || _epoch != sessionEpoch) return;
 
       _weights
         ..clear()
@@ -1200,95 +1238,59 @@ class AppStore extends ChangeNotifier {
 
   // ── Eliminación de cuenta (#270) ──────────────────────────────────────────
 
-  /// Borra todos los datos del usuario en Firestore y elimina la cuenta de Auth.
+  /// Elimina todos los datos del usuario delegando a la CF deleteUserAccount.
   /// El cliente DEBE haber completado la reautenticación antes de llamar aquí.
-  /// Después de este método la sesión queda cerrada y el estado se reinicia.
-  /// Elimina la cuenta del usuario autenticado y todos sus datos.
   ///
-  /// Estado actual (H13/H14 parciales):
-  ///   - Elimina todas las subcolecciones propias y el doc raíz.
-  ///   - Drena la cola de guardado de perfil.
-  ///   - Pendiente: completions en grupos ajenos (requiere Cloud Function).
-  ///     Ver functions/src/index.ts → deleteUserAccount para la solución
-  ///     de servidor que cubre el caso completo sin privilegio admin en cliente.
+  /// Responsabilidades del cliente:
+  ///   1. Bloquear nuevas escrituras (cola de guardado drenada).
+  ///   2. Esperar sincronización de pesos en background antes de continuar.
+  ///   3. Invocar la CF; ésta usa Admin SDK para borrar Firestore + Auth.
+  ///   4. Limpiar caché local y finalizar sesión.
   ///
-  /// Cuando la Cloud Function esté desplegada, llamar primero a:
-  ///   FirebaseFunctions.instance.httpsCallable('deleteUserAccount')
-  ///     .call({'recentAuthToken': await user.getIdToken()});
-  /// y luego solo limpiar la caché local y cerrar sesión.
+  /// La CF es idempotente: si falla a mitad puede volver a llamarse.
   Future<void> deleteAccount() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('No hay sesión activa.');
-    final uid = user.uid;
-    final db = FirebaseFirestore.instance;
 
-    // H14: Drenar cola de guardado de perfil pendiente antes de borrar datos.
-    // Ignorar errores: si el perfil no se pudo guardar, se borrará de todos modos.
+    // 1. Drenar cola de guardado remoto: ninguna escritura pendiente debe
+    //    llegar al servidor mientras la CF borra datos.
     await _saveQueue.catchError((_) {});
 
-    // H14: Cancelar listeners de food y water para evitar escrituras durante borrado.
-    // Nota: foods/waters son de tipo FoodService/WaterService cuyo listener
-    // se activa por cambios en Firestore. Al no tener acceso directo aquí,
-    // la garantía es que el epoch cambia al llamar _acceptSession(null) al final,
-    // lo que hace que cualquier callback pendiente sea ignorado.
+    // 2. Bloquear nuevas sincronizaciones y drenar la en curso.
+    //    _deletionStarted=true impide que _restoreAccount inicie un nuevo
+    //    _mergeRemoteWeights y que _syncWeightsToFirestore escriba pesos.
+    //    Se establece antes de await para que cualquier llamada concurrente
+    //    a _acceptSession no arranque sincronizaciones nuevas.
+    _deletionStarted = true;
+    await _mergeWeightsFuture?.catchError((_) {});
+    _mergeWeightsFuture = null;
 
-    // 1. Salir del grupo si el usuario es miembro.
-    if (_groupId != null) {
-      try {
-        await db
-            .collection('groups')
-            .doc(_groupId)
-            .collection('members')
-            .doc(uid)
-            .delete();
-      } catch (_) {
-        // El grupo puede no existir o ya se pudo haber salido.
-      }
-    }
+    // 3. Invocar Cloud Function deleteUserAccount.
+    //    La CF usa Admin SDK: borra subcollections, docs de grupo, membresías,
+    //    invitaciones, el doc raíz y finalmente la cuenta de Auth.
+    //
+    //    En modo emulador, el SDK iOS determina la URL como:
+    //      emulatorOrigin/projectID/region/functionName
+    //    donde projectID proviene del FirebaseApp [DEFAULT], que el plugin iOS
+    //    inicializa automáticamente desde GoogleService-Info.plist (vigoria-fe224)
+    //    antes de que main.dart corra. Para evitar la URL incorrecta, se usa
+    //    httpsCallableFromUri con la URL completa del emulador en modo test.
+    const useEmulator = bool.fromEnvironment('USE_EMULATOR');
+    final fnInstance = FirebaseFunctions.instanceFor(region: 'us-central1');
+    final callable = useEmulator
+        ? fnInstance.httpsCallableFromUri(
+            Uri.parse('http://127.0.0.1:5001/demo-vigoriafit/us-central1/deleteUserAccount'),
+          )
+        : fnInstance.httpsCallable('deleteUserAccount');
+    await callable.call<Map<String, dynamic>>(<String, dynamic>{});
 
-    // 2. Borrar colecciones privadas en lotes de máx. 400 ops (límite Firestore: 500).
-    // weight_history was added in H17; include it here for complete cleanup (H13).
-    for (final coll in ['food_records', 'water_records', 'workout_sessions', 'weight_history']) {
-      var snap = await db
-          .collection('users')
-          .doc(uid)
-          .collection(coll)
-          .limit(400)
-          .get();
-      while (snap.docs.isNotEmpty) {
-        final batch = db.batch();
-        for (final doc in snap.docs) {
-          batch.delete(doc.reference);
-        }
-        await batch.commit();
-        if (snap.docs.length < 400) break;
-        snap = await db
-            .collection('users')
-            .doc(uid)
-            .collection(coll)
-            .limit(400)
-            .get();
-      }
-    }
-
-    // 3. Borrar docs privados y el doc raíz del usuario.
-    final rootBatch = db.batch();
-    rootBatch.delete(
-      db.collection('users').doc(uid).collection('private').doc('health_profile'),
-    );
-    rootBatch.delete(db.collection('users').doc(uid));
-    await rootBatch.commit();
-
-    // 4. Limpiar SharedPreferences antes de eliminar Auth para evitar que
-    //    escrituras pendientes en caché recreen datos.
+    // 4. Limpiar caché local DESPUÉS de confirmar la eliminación remota.
     final p = _accountPrefs;
     if (p != null) await p.clearAll();
 
-    // 5. Eliminar la cuenta de Firebase Auth.
-    await user.delete();
-
-    // 6. Limpiar estado en memoria. No se llama _auth.signOut() porque la
-    //    cuenta ya no existe; solo se reinicia el estado local.
+    // 5. Cerrar sesión en el cliente y reiniciar estado en memoria.
+    //    La CF ya eliminó la cuenta de Auth; signOut limpia el token local.
+    await _auth.signOut().catchError((_) {});
     await _acceptSession(null);
   }
 }
