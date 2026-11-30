@@ -115,6 +115,14 @@ class AppStore extends ChangeNotifier {
   static const _kGroupId = 'brio_group_id_v1';
   static const _kGroupCode = 'brio_group_code_v1';
   static const _kAchievements = 'brio_achievements_v1';
+  // Claves de dayKey añadidas/editadas explícitamente en este dispositivo y no
+  // confirmadas aún por Firestore. Permite distinguir escrituras pendientes de
+  // caché descargada, para no interpretar una caché antigua como escritura nueva.
+  static const _kPendingWeightKeys = 'brio_pending_weight_keys_v1';
+  // Flag que indica que al menos una sincronización con Firestore se completó.
+  // Cuando remote está vacío y este flag está activo, el usuario borró todo
+  // remotamente: no se re-sube la caché local.
+  static const _kWeightsSyncedOnce = 'brio_weights_synced_once_v1';
 
   Profile _profile = Profile();
   Map<MealType, int>? _customMealBudgets;
@@ -126,6 +134,8 @@ class AppStore extends ChangeNotifier {
   final List<WeightEntry> _weights = [];
   // Claves eliminadas localmente (dayKey) cuya eliminación remota puede estar pendiente.
   final Set<String> _deletedWeightKeys = {};
+  // Claves añadidas/editadas explícitamente en este dispositivo, aún no confirmadas por Firestore.
+  final Set<String> _pendingWeightKeys = {};
   bool _workoutReminderOn = false;
   int _workoutHour = 18;
   int _workoutMinute = 0;
@@ -199,6 +209,7 @@ class AppStore extends ChangeNotifier {
     _logs.clear();
     _weights.clear();
     _deletedWeightKeys.clear();
+    _pendingWeightKeys.clear();
     _exerciseWeights.clear();
     _weekPlan = null;
     _groupId = null;
@@ -240,6 +251,8 @@ class AppStore extends ChangeNotifier {
         // No iniciar si la eliminación de cuenta ya fue solicitada.
         if (!_deletionStarted) {
           _mergeWeightsFuture = _mergeRemoteWeights(user.uid, _epoch);
+          // Reconstruir historial de cargas desde sesiones remotas (instalación limpia).
+          unawaited(_mergeRemoteSessionsForWeights(user.uid, _epoch));
         }
         final hasPending = p.getBool(_kPendingWrite) ?? false;
         if (!hasPending) {
@@ -332,6 +345,9 @@ class AppStore extends ChangeNotifier {
     _deletedWeightKeys
       ..clear()
       ..addAll(p.getStringList(_kDeletedWeightKeys) ?? []);
+    _pendingWeightKeys
+      ..clear()
+      ..addAll(p.getStringList(_kPendingWeightKeys) ?? []);
     _workoutReminderOn = p.getBool(_kWorkoutReminder) ?? false;
     _workoutHour = p.getInt(_kWorkoutHour) ?? 18;
     _workoutMinute = p.getInt(_kWorkoutMinute) ?? 0;
@@ -961,6 +977,13 @@ class AppStore extends ChangeNotifier {
             _kDeletedWeightKeys, _deletedWeightKeys.toList());
       }
     }
+    // Marcar como escritura pendiente para distinguirla de caché descargada.
+    _pendingWeightKeys.add(k);
+    final pendingCache = _accountPrefs;
+    if (pendingCache != null) {
+      await pendingCache.setStringList(
+          _kPendingWeightKeys, _pendingWeightKeys.toList());
+    }
     await _persistWeightChange(kg);
   }
 
@@ -1045,23 +1068,48 @@ class AppStore extends ChangeNotifier {
       // Verificar validez de sesión tras el gap asíncrono de red.
       if (_deletionStarted || _epoch != sessionEpoch) return;
 
+      final cache = _accountPrefs;
+      final hasSyncedOnce = cache?.getBool(_kWeightsSyncedOnce) ?? false;
+      final now = DateTime.now();
+      final cutoffDate = now.subtract(const Duration(days: 365));
+
       if (snap.docs.isEmpty) {
-        // Primera vez con sincronización: subir registros locales recientes.
-        final recent = _weights
-            .where((w) => w.date.isAfter(
-                  DateTime.now().subtract(const Duration(days: 365)),
-                ))
-            .toList();
-        _syncWeightsToFirestore(recent);
+        if (hasSyncedOnce) {
+          // Remoto vacío tras sincronización previa: el usuario borró todo en otro
+          // dispositivo. Eliminar entradas recientes no-pending del local.
+          final toKeep = _weights.where((w) {
+            final k = dayKey(w.date);
+            return w.date.isBefore(cutoffDate) || _pendingWeightKeys.contains(k);
+          }).toList();
+          if (_deletionStarted || _epoch != sessionEpoch) return;
+          _weights
+            ..clear()
+            ..addAll(toKeep);
+          _weights.sort((a, b) => a.date.compareTo(b.date));
+          if (cache != null) {
+            await cache.setStringList(
+                _kWeights, _weights.map((e) => e.toJson()).toList());
+          }
+          // Subir entradas pendientes al remoto.
+          final pending = _weights
+              .where((w) => _pendingWeightKeys.contains(dayKey(w.date)))
+              .toList();
+          if (pending.isNotEmpty) _syncWeightsToFirestore(pending);
+        } else {
+          // Primera sincronización: subir caché local reciente y marcar flag.
+          final recent = _weights.where((w) => !w.date.isBefore(cutoffDate)).toList();
+          _syncWeightsToFirestore(recent);
+          if (cache != null) await cache.setBool(_kWeightsSyncedOnce, true);
+        }
         return;
       }
 
+      // Remoto tiene datos: construir mapa desde servidor.
       final remoteMap = <String, WeightEntry>{};
       for (final doc in snap.docs) {
         final d = doc.data();
         final kg = (d['kg'] as num?)?.toDouble();
         final ts = d['date'] as Timestamp?;
-        // Omitir entradas con tombstone local o valores inválidos.
         if (kg == null || ts == null || !isValidWeightKg(kg)) continue;
         if (_deletedWeightKeys.contains(doc.id)) continue;
         remoteMap[doc.id] = WeightEntry(ts.toDate(), kg);
@@ -1070,20 +1118,27 @@ class AppStore extends ChangeNotifier {
       // Preservar entradas locales anteriores a 365 días (no descargadas).
       final localOld = <String, WeightEntry>{
         for (final w in _weights)
-          if (w.date.isBefore(
-                DateTime.now().subtract(const Duration(days: 365)),
-              ))
-            dayKey(w.date): w,
+          if (w.date.isBefore(cutoffDate)) dayKey(w.date): w,
       };
-      // Entradas recientes del local como base; el remoto sobreescribe mismos días.
-      final localRecent = <String, WeightEntry>{
-        for (final w in _weights)
-          if (!w.date.isBefore(
-                DateTime.now().subtract(const Duration(days: 365)),
-              ))
-            dayKey(w.date): w,
-      };
-      localRecent.addAll(remoteMap);
+
+      // Remoto como base para el período reciente.
+      final merged = Map<String, WeightEntry>.from(remoteMap);
+
+      // Reinsertar pendientes locales no confirmados por el remoto.
+      final stillPending = <String>[];
+      for (final w in _weights) {
+        final k = dayKey(w.date);
+        if (_pendingWeightKeys.contains(k) && !merged.containsKey(k)) {
+          merged[k] = w;
+          stillPending.add(k);
+        }
+      }
+      // Claves pending que ya aparecen en remoto: confirmadas.
+      _pendingWeightKeys.removeWhere((k) => !stillPending.contains(k));
+      if (cache != null) {
+        await cache.setStringList(
+            _kPendingWeightKeys, _pendingWeightKeys.toList());
+      }
 
       // Verificar nuevamente antes de modificar estado en memoria.
       if (_deletionStarted || _epoch != sessionEpoch) return;
@@ -1091,17 +1146,76 @@ class AppStore extends ChangeNotifier {
       _weights
         ..clear()
         ..addAll(localOld.values)
-        ..addAll(localRecent.values);
+        ..addAll(merged.values);
       _weights.sort((a, b) => a.date.compareTo(b.date));
 
-      // Persistir el resultado fusionado localmente.
-      final cache = _accountPrefs;
       if (cache != null) {
         await cache.setStringList(
             _kWeights, _weights.map((e) => e.toJson()).toList());
+        await cache.setBool(_kWeightsSyncedOnce, true);
+      }
+
+      // Sincronizar pendientes que el remoto aún no tiene.
+      if (stillPending.isNotEmpty) {
+        final toSync = _weights
+            .where((w) => stillPending.contains(dayKey(w.date)))
+            .toList();
+        _syncWeightsToFirestore(toSync);
       }
     } catch (_) {
       // Error de red: continuar con datos locales sin interrumpir el arranque.
+    }
+  }
+
+  /// Carga sesiones remotas y reconstruye el historial de cargas por ejercicio.
+  ///
+  /// Permite recuperar el historial completo de progresión desde una instalación
+  /// limpia o un dispositivo nuevo sin SharedPreferences preexistentes.
+  /// Se llama en background al iniciar sesión; errores de red no bloquean el arranque.
+  Future<void> _mergeRemoteSessionsForWeights(
+      String uid, int sessionEpoch) async {
+    final db = _firestore;
+    if (db == null) return;
+    if (_deletionStarted || _epoch != sessionEpoch) return;
+    try {
+      await sessions.fetchRemoteHistory(uid, db);
+      if (_deletionStarted || _epoch != sessionEpoch) return;
+
+      final remoteWeights =
+          WorkoutSessionService.extractExerciseWeights(sessions.history);
+      if (remoteWeights.isEmpty) return;
+      if (_deletionStarted || _epoch != sessionEpoch) return;
+
+      // Merge: añadir entradas remotas no presentes localmente (por fecha exacta).
+      bool changed = false;
+      for (final entry in remoteWeights.entries) {
+        final existing = _exerciseWeights[entry.key];
+        if (existing == null || existing.isEmpty) {
+          _exerciseWeights[entry.key] = entry.value;
+          changed = true;
+        } else {
+          final existingDates =
+              existing.map((e) => e.date.toIso8601String()).toSet();
+          final toAdd = entry.value
+              .where((e) => !existingDates.contains(e.date.toIso8601String()))
+              .toList();
+          if (toAdd.isNotEmpty) {
+            existing.addAll(toAdd);
+            existing.sort((a, b) => a.date.compareTo(b.date));
+            if (existing.length > 20) {
+              existing.removeRange(0, existing.length - 20);
+            }
+            changed = true;
+          }
+        }
+      }
+
+      if (!changed) return;
+      if (_deletionStarted || _epoch != sessionEpoch) return;
+      await _persistExerciseWeights();
+      notifyListeners();
+    } catch (_) {
+      // Error de red: continuar con datos locales.
     }
   }
 
@@ -1177,6 +1291,13 @@ class AppStore extends ChangeNotifier {
     final i = _weights.indexWhere((w) => dayKey(w.date) == dayKeyStr);
     if (i < 0) return;
     _weights[i] = WeightEntry(_weights[i].date, newKg);
+    // Marcar como escritura pendiente.
+    _pendingWeightKeys.add(dayKeyStr);
+    final pendingCache = _accountPrefs;
+    if (pendingCache != null) {
+      await pendingCache.setStringList(
+          _kPendingWeightKeys, _pendingWeightKeys.toList());
+    }
     await _persistWeightChange(i == _weights.length - 1 ? newKg : null);
   }
 
@@ -1184,6 +1305,8 @@ class AppStore extends ChangeNotifier {
     final index = _weights.indexWhere((w) => dayKey(w.date) == dayKeyStr);
     if (index < 0) return;
     _weights.removeAt(index);
+    // Ya no es una escritura pendiente.
+    _pendingWeightKeys.remove(dayKeyStr);
     // Registrar como eliminado antes de cualquier operación asíncrona.
     // El merge posterior omitirá esta clave incluso si Firestore aún la tiene.
     _deletedWeightKeys.add(dayKeyStr);

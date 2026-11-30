@@ -123,7 +123,7 @@ Idempotencia: `checkNewAchievements` llamado dos veces no vuelve a emitir. Aisla
 
 ```
 flutter test --reporter expanded
-265/265 tests pasan · 0 fallos · 0 análisis issues
+287/287 tests pasan · 0 fallos · 0 análisis issues
 ```
 
 Sprint 6 específicos (65/65):
@@ -132,6 +132,10 @@ Sprint 6 específicos (65/65):
 - `progression_test.dart`: 9/9
 - `achievements_test.dart`: 8/8 (incluido en weight_store_test)
 - `places_validation_test.dart`: 6/6
+
+Nuevas pruebas añadidas tras revisión Codex (+22 tests):
+- `session_remote_test.dart`: 10/10 (fromFirestoreMap, extractExerciseWeights)
+- `weight_sync_test.dart`: 12/12 (dayKey, isValidWeightKg, merge invariants)
 
 ### Firestore Rules tests
 
@@ -188,13 +192,21 @@ Incluye validación de tombstone, membresías históricas, archivado de grupos, 
 | `firestore.rules` | `notDeleting` verifica `deletionLocks`; reglas para `deletionLocks` y `userGroupMemberships` | Bloqueo de recreación post-eliminación |
 | `integration_test/emulator_offline_test.dart` | Seed de membresías históricas, aserciones de archivado, tombstone, conservación de completions | Cobertura de requisitos de eliminación |
 
-### Defectos corregidos
+### Defectos corregidos (ciclo previo — Sprint 6–8)
 
 1. **iOS URL mismatch**: SDK de Functions tomaba `projectId` de `GoogleService-Info.plist` → `httpsCallableFromUri` con URL explícita del emulador.
 2. **Membresías históricas no eliminadas**: Docs sin campo `userId` no encontrados por query → índice `userGroupMemberships`.
 3. **`permission-denied` post-eliminación**: `_mergeRemoteWeights` sin epoch ni flag → `_deletionStarted` + `sessionEpoch`.
 4. **Reconstrucción de perfil con credenciales válidas**: `notDeleting` retornaba `true` si doc no existía → tombstone `deletionLocks`.
 5. **Grupos de trainer no archivados correctamente**: Política de archivo (no eliminar) implementada en CF.
+
+### Defectos corregidos (revisión independiente Codex — 2026-11-30)
+
+| # | Defecto | Causa raíz | Corrección | Archivos |
+|---|---|---|---|---|
+| D1 | `fetchRemoteHistory` lanzaba `_TypeError` al deserializar desde Firestore | `WorkoutSession.fromMap` espera claves abreviadas (`wid`, `wt`, `sa` como ISO String); Firestore usa nombres completos (`workoutId`, `startedAt` Timestamp) | Añadido `WorkoutSession.fromFirestoreMap` con manejo de Timestamps; `fetchRemoteHistory` actualizado para usarlo | `lib/models/workout_session.dart`, `lib/services/workout_session_service.dart` |
+| D2 | Historial de cargas vacío en instalación limpia | `_exerciseWeights` se poblaba solo desde SharedPreferences; en instalación nueva no hay caché local | Añadido `WorkoutSessionService.extractExerciseWeights` (estático) + `_mergeRemoteSessionsForWeights` llamado en background al login | `lib/services/workout_session_service.dart`, `lib/services/store.dart` |
+| D3 | Pesos eliminados reaparecían en dispositivo nuevo | `_mergeRemoteWeights` interpretaba caché local antigua como escrituras pendientes; al sincronizar re-subía datos eliminados en otro dispositivo | Añadido `_pendingWeightKeys` (tracking explícito de addWeight/updateWeight); `_mergeRemoteWeights` reescrito con dos caminos: primera sync vs. sync posterior con `_kWeightsSyncedOnce` | `lib/services/store.dart` |
 
 ### Cambios en Firestore
 
@@ -267,12 +279,13 @@ firebase firestore:get --project vigoria-fe224 users/{UID}/weight_history
 ## **APROBADO CON OBSERVACIONES**
 
 **Aprobado:**
-- 265/265 Flutter unit/widget tests
+- 287/287 Flutter unit/widget tests (+22 tras revisión Codex)
 - 67/67 Firestore rules tests (incluye H17 weight_history)
 - 16/16 CF HTTP tests
 - 6/6 integration tests iOS (emulador)
 - 0 `flutter analyze` issues
 - Todos los requisitos #198, #199, #200, #171, #229, #230, #231, #201, #202, #203, #260 implementados y cubiertos por pruebas automatizadas
+- 3 defectos de la revisión independiente Codex corregidos (D1 deserialización, D2 reconstrucción cargas, D3 rereaparición pesos)
 
 **Observaciones pendientes (no bloquean aceptación funcional):**
 1. Recorrido visual en simulador iOS: pendiente por espacio en disco. Requiere liberar ≥2 GB antes de `flutter build ios --simulator`.
@@ -284,4 +297,4 @@ Ninguna de estas observaciones representa un defecto en el código; son validaci
 
 ---
 
-*Generado el 2026-11-30 · Rama `ccortinez/remediacion-s678` · Commit `b2c2fd0`*
+*Generado el 2026-11-30 · Rama `ccortinez/remediacion-s678` · Commit `b2c2fd0` · Actualizado post-revisión Codex 2026-11-30*
