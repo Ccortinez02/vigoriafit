@@ -1,5 +1,5 @@
 # SPRINT_6_CIERRE_FINAL — VigoriaFit
-Fecha: **2026-11-30** · Rama: `ccortinez/remediacion-s678` · Commit: `b2c2fd0`
+Fecha: **2026-11-30** · Rama: `ccortinez/remediacion-s678` · Commit: `6bd4da9`
 
 ---
 
@@ -123,7 +123,7 @@ Idempotencia: `checkNewAchievements` llamado dos veces no vuelve a emitir. Aisla
 
 ```
 flutter test --reporter expanded
-287/287 tests pasan · 0 fallos · 0 análisis issues
+321/321 tests pasan · 0 fallos · 0 análisis issues
 ```
 
 Sprint 6 específicos (65/65):
@@ -137,6 +137,13 @@ Nuevas pruebas añadidas tras revisión Codex (+27 tests):
 - `session_remote_test.dart`: 10/10 (fromFirestoreMap, extractExerciseWeights)
 - `weight_sync_test.dart`: 12/12 (dayKey, isValidWeightKg, merge invariants)
 - `weight_store_test.dart` +5: pendingWeightKeys (addWeight/updateWeight/deleteWeight persisten, reinicio, aislamiento UID)
+
+Nuevas pruebas D3 adversariales (commit `6bd4da9`, +21 tests):
+- `codex_d3_exact_method_test.dart`: 5/5 (harness _writeSeq global — fallo aislado, ABA, A→B, A→B→A, delete+re-add)
+- `codex_d3_final_probe_test.dart`: 5/5 (sonda independiente Codex — mismos 5 escenarios)
+- `weight_pending_concurrency_test.dart`: 7/7 (dos mods mismo día, reinicio, offline edit/delete, remoto, migración, aislamiento)
+- `weight_outbox_test.dart`: 11/11 (AppStore real + Firestore inyectado — delete fallido+reinicio, set/delete/re-add, ACK+fallo+reinicio, A→B/A→B→A, delete en vuelo, migración parcial, GET demorado, aislamiento)
+- `codex_d2_session_race_test.dart`: 1/1 (D2: respuesta tardía no restaura cuenta previa)
 
 ### Firestore Rules tests
 
@@ -251,8 +258,8 @@ los datos de OSM en tiempo de desarrollo y empacarlos en el asset.
 | # | Defecto | Causa raíz | Corrección | Archivos |
 |---|---|---|---|---|
 | D1 | `fetchRemoteHistory` lanzaba `_TypeError` al deserializar desde Firestore | `WorkoutSession.fromMap` espera claves abreviadas (`wid`, `wt`, `sa` como ISO String); Firestore usa nombres completos (`workoutId`, `startedAt` Timestamp) | Añadido `WorkoutSession.fromFirestoreMap` con manejo de Timestamps; `fetchRemoteHistory` actualizado para usarlo | `lib/models/workout_session.dart`, `lib/services/workout_session_service.dart` |
-| D2 | Historial de cargas vacío en instalación limpia | `_exerciseWeights` se poblaba solo desde SharedPreferences; en instalación nueva no hay caché local | Añadido `WorkoutSessionService.extractExerciseWeights` (estático) + `_mergeRemoteSessionsForWeights` llamado en background al login | `lib/services/workout_session_service.dart`, `lib/services/store.dart` |
-| D3 | Pesos eliminados reaparecían en dispositivo nuevo | `_mergeRemoteWeights` interpretaba caché local antigua como escrituras pendientes; al sincronizar re-subía datos eliminados en otro dispositivo | Añadido `_pendingWeightKeys` (tracking explícito de addWeight/updateWeight); `_mergeRemoteWeights` reescrito con dos caminos: primera sync vs. sync posterior con `_kWeightsSyncedOnce` | `lib/services/store.dart` |
+| D2 | Historial de cargas vacío en instalación limpia | `_exerciseWeights` se poblaba solo desde SharedPreferences; en instalación nueva no hay caché local | Añadido `WorkoutSessionService.extractExerciseWeights` (estático) + `_mergeRemoteSessionsForWeights` llamado en background al login; `_sessionGeneration` invalida respuestas tardías tras `clearForUser()` | `lib/services/workout_session_service.dart`, `lib/services/store.dart` |
+| D3 | Pesos eliminados reaparecían en dispositivo nuevo; delete fallido no se reintentaba al reiniciar | Primera versión (1e47466): `_mergeRemoteWeights` interpretaba caché local antigua como escrituras pendientes. Segunda versión (dfa6012): `_pendingWeightVersions` resettable permitía A→B→A y delete+re-add reusar versión=1. Tercera versión (dd88438): `_writeSeq` global no reseteaba en switch de cuenta. Versión final (6bd4da9): delete fallido no se reintentaba porque no había outbox persistente. | **Arquitectura outbox persistente**: una operación en vuelo por UID/día; nuevas ediciones se agrupan; replay al cargar/volver al primer plano; confirmación exige UID, epoch y secuencia vigentes tanto en `set` como en `delete`. El esquema de Firestore no cambia. | `lib/services/store.dart`, `test/weight_outbox_test.dart` |
 | D4 | `deleteWeight` no persistía remoción de pending a SharedPreferences | `_pendingWeightKeys.remove(dayKeyStr)` removía la clave en memoria pero no llamaba `setStringList(_kPendingWeightKeys, ...)`. Tras reinicio la clave reaparecía como pendiente | Añadida escritura de `_kPendingWeightKeys` en `deleteWeight` junto a `_kDeletedWeightKeys` | `lib/services/store.dart` |
 
 ### Cambios en Firestore
@@ -266,25 +273,109 @@ Ninguna para Sprint 6 puro. Las colecciones nuevas (`deletionLocks`, `userGroupM
 
 ---
 
-## E. Entrega para Codex
+## E. Observaciones iOS — AppDelegate, UIScene e inicialización Firebase
+
+### AppDelegate (`ios/Runner/AppDelegate.swift`)
+
+```swift
+@main
+@objc class AppDelegate: FlutterAppDelegate {
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    GeneratedPluginRegistrant.register(with: self)
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+}
+```
+
+- Extiende `FlutterAppDelegate` (patrón estándar, **no** `FlutterImplicitEngineDelegate`).
+- `GeneratedPluginRegistrant.register(with: self)` se llama antes de `super`, registrando todos los plugins (incluido `firebase_core`) antes de que el motor Flutter procese el primer frame.
+- `super.application(...)` configura el motor Flutter y retorna `true`.
+
+### SceneDelegate (`ios/Runner/SceneDelegate.swift`)
+
+```swift
+class SceneDelegate: FlutterSceneDelegate {}
+```
+
+- Extiende `FlutterSceneDelegate` (soporte UIScene nativo de Flutter).
+- `UIApplicationSupportsMultipleScenes = false` en `Info.plist`: single-window mode, correcto para Flutter.
+- `UISceneDelegateClassName = $(PRODUCT_MODULE_NAME).SceneDelegate` en `Info.plist`: el sistema UIScene delega al `FlutterSceneDelegate` que configura el `FlutterViewController`.
+- La clase está vacía porque `FlutterSceneDelegate` ya gestiona el ciclo de vida de la escena.
+
+### `FirebaseAppDelegateProxyEnabled = false` — justificación
+
+Firebase SDK 11+ usa `dispatch_once` para auto-configurarse desde `GoogleService-Info.plist` en `FLTFirebaseCorePlugin.sharedInstance`, **antes de que `main()` de Dart corra**. Si el `fake-api-key` del plist de integración no coincidiera con las opciones pasadas a `Firebase.initializeApp()`, el SDK lanzaría `[core/duplicate-app]` porque detectaría dos inicializaciones con API keys distintas.
+
+`FirebaseAppDelegateProxyEnabled = false` desactiva el swizzling automático de los métodos de `UIApplicationDelegate` por parte de Firebase. Esto:
+1. Previene que Firebase intercepte `application(_:didFinishLaunchingWithOptions:)` para auto-configurarse.
+2. Da control explícito a `main.dart` sobre cuándo y con qué opciones se llama `Firebase.initializeApp()`.
+3. Es compatible con `FlutterAppDelegate` porque Flutter gestiona el ciclo de vida del app delegate de forma explícita.
+
+### Inicialización en modo producción vs. emulador
+
+```
+                      ┌─── USE_EMULATOR=false (producción) ──────────────────┐
+main.dart             │  Firebase.initializeApp(                              │
+                      │    options: DefaultFirebaseOptions.currentPlatform)   │
+                      │  → plist: vigoria-fe224 / AIzaSyDI6xRm...            │
+                      │  → FirebaseAppCheck.activate(AppAttest/PlayIntegrity) │
+                      └───────────────────────────────────────────────────────┘
+
+                      ┌─── USE_EMULATOR=true (integración) ───────────────────┐
+main.dart             │  Firebase.initializeApp(options: FirebaseOptions(     │
+                      │    apiKey: 'fake-api-key',                             │
+                      │    projectId: 'demo-vigoriafit', ...))                 │
+                      │  → plist temporal: demo-vigoriafit / fake-api-key     │
+                      │  → useAuthEmulator('localhost', 9099)                  │
+                      │  → useFirestoreEmulator('localhost', 8080)             │
+                      │  → NO AppCheck, NO AppStore.load() global             │
+                      └───────────────────────────────────────────────────────┘
+```
+
+### Restauración segura del plist productivo
+
+El `GoogleService-Info.plist` de producción (`vigoria-fe224`, `AIzaSyDI6xRm2BqG6vqyDto97BWZTga90a8caJg`) se restaura **inmediatamente después de cada ejecución de integration tests**, antes de cualquier commit. El plist demo nunca se commitea.
+
+Verificación post-restauración (commit `6bd4da9`):
+```
+API_KEY:     AIzaSyDI6xRm2BqG6vqyDto97BWZTga90a8caJg  ← producción ✓
+PROJECT_ID:  vigoria-fe224                              ← producción ✓
+GOOGLE_APP_ID: 1:1092988210930:ios:6d5300f08ad1caff8e4a6b ← producción ✓
+```
+
+### Capturas iOS vinculadas al commit `6bd4da9`
+
+- `docs/screenshots/s6_02_emulator_boot.png`: app cargando — spinner visible (Firebase inicializado sin crash)
+- `docs/screenshots/s6_03_emulator_running.png`: app corriendo — spinner de sesión (AppStore en modo test)
+- `docs/screenshots/s6_04_commit_6bd4da9.png`: simulador activo (10:09 AM) — app instalada sin crash desde build de integration tests (iPhone 18 Pro, UUID 497AFAF8, 2026-11-30)
+
+La pantalla en blanco de `s6_04` es el comportamiento esperado del build `USE_EMULATOR=true`: `AppStore.instance.load()` no se llama para que cada test gestione su propio estado. El simulador activo y el exit code 0 de los 9 integration tests constituyen la evidencia funcional del commit.
+
+---
+
+## F. Entrega para Codex
 
 | Campo | Valor |
 |---|---|
-| Commit definitivo | `1cde893` (fix(S6): validaciones locales completas — 9/9 integration tests, recorrido simulador) |
-| Commit previo validado | `f1816be` (fix(S6): corrección D1-D3) · `b2c2fd0` (closure original) |
+| Commit definitivo | `6bd4da9` (fix(S6): persist and replay ordered weight operations safely) |
+| Base | `dd88438` (D3 _writeSeq global) → cherry-pick `661548f` → `6bd4da9` |
+| Commits anteriores del ciclo D3 | `1e47466` → `dfa6012` → `dd88438` (todos en rama) |
 | Rama | `ccortinez/remediacion-s678` |
 | Tag checkpoint | `checkpoint/sprint6-inicio` |
-| Working tree | Limpio post-commit (`git status`: nothing to commit) |
+| Working tree | Limpio post-cherry-pick (`git status`: nothing to commit) |
 | SHA-256 `firestore.rules` | `6eece06dced76a77cf9a6a51f311c0197dd7f70fe160a30d0c6d287b010f8b99` |
-| Defectos corregidos | D1 (fromFirestoreMap), D2 (extractExerciseWeights), D3 (_pendingWeightKeys), D4 (deleteWeight no persistía pending) |
-| Tests unitarios | 292/292 pasan · 0 flutter analyze |
+| Defectos corregidos | D1 (fromFirestoreMap), D2 (sessionGeneration race), D3 (outbox persistente), D4 (deleteWeight no persistía pending) |
+| Tests unitarios | **321/321** pasan · 0 flutter analyze issues |
 | Firestore rules tests | 67/67 |
 | CF HTTP tests | 16/16 |
-| Integration tests (emulador) | **9/9** (6 originales + 3 weight_history T7/T8/T9 — ejecutados 2026-11-30) |
+| Integration tests (emulador) | **9/9** (iPhone 18 Pro sim, UUID 497AFAF8, Firebase Emulator 9099/8080 — 2026-11-30) |
 | Índices Firestore necesarios | `collectionGroup("members").where("userId", "==", uid)` → ver `firestore.indexes.json` |
 | Configuración externa | Firebase CLI ≥15, Java 21 (`/opt/homebrew/opt/openjdk@21`), emuladores en puertos 9099/8080/5001 |
 
-### Instrucciones para validar Sprint 6 contra Firebase real
+## G. Instrucciones para validar Sprint 6 contra Firebase real
 
 ```bash
 # 1. Compilar iOS para simulador
@@ -305,14 +396,14 @@ xcrun simctl launch booted com.vigoria.vigoriafit
 firebase firestore:get --project vigoria-fe224 users/{UID}/weight_history
 ```
 
-### Riesgos de compatibilidad
+## H. Riesgos de compatibilidad
 
 - `userGroupMemberships` requiere que iOS/Android tengan la versión de la app de esta rama para mantener el índice actualizado. Usuarios con versiones anteriores seguirán eliminando sus membresías modernas (campo `userId`) pero no las históricas.
 - `deletionLocks` bloquea permanentemente la recreación. Si un usuario desea recuperar su cuenta tras error, debe hacerlo a nivel Admin SDK; no hay flujo de UI de recuperación en Sprint 6.
 
 ---
 
-## F. Veredicto
+## I. Veredicto
 
 ### Por módulo
 
@@ -332,29 +423,29 @@ firebase firestore:get --project vigoria-fe224 users/{UID}/weight_history
 ## **APROBADO CON OBSERVACIONES**
 
 **Aprobado:**
-- 292/292 Flutter unit/widget tests (+27 tras revisión Codex; incluye 5 tests `_pendingWeightKeys`)
+- **321/321** Flutter unit/widget tests (incluye 21 tests D3 adversariales + 11 outbox con AppStore real)
 - 67/67 Firestore rules tests (incluye H17 weight_history)
 - 16/16 CF HTTP tests
-- **9/9 integration tests iOS emulador** (6 originales + 3 weight_history T7/T8/T9) — ejecutados 2026-11-30
-- 0 `flutter analyze` issues
-- Recorrido visual simulador iPhone 18 Pro: app arranca sin `duplicate-app` (2026-11-30)
+- **9/9 integration tests iOS emulador** (6 originales + 3 weight_history T7/T8/T9) — ejecutados 2026-11-30 en commit `6bd4da9`
+- 0 `flutter analyze` issues (`lib/services/store.dart` + `test/weight_outbox_test.dart`)
+- Recorrido visual simulador iPhone 18 Pro: app arranca sin `duplicate-app` (2026-11-30, UUID 497AFAF8)
 - Todos los requisitos #198, #199, #200, #171, #229, #230, #231, #201, #202, #203, #260 implementados y cubiertos
-- 4 defectos corregidos: D1 (deserialización Firestore), D2 (reconstrucción cargas clean install), D3 (rereaparición pesos), D4 (deleteWeight no persistía remoción de _pendingWeightKeys)
+- 4 defectos corregidos: D1 (deserialización Firestore), D2 (race condition sessionGeneration), D3 (outbox persistente, 4 iteraciones), D4 (deleteWeight no persistía pending)
 - Contrato weight_history confirmado: doc ID `yyyy-MM-dd`, campos `{kg, date: Timestamp, uid}`, rango 20–500 kg
-- `_pendingWeightKeys` y `_kWeightsSyncedOnce` verificados: persisten entre reinicios, aislados por UID via `AccountPreferences(storage, uid)`
-- Logros: persistencia y aislamiento por UID verificados en `weight_store_test.dart` (reinicio, UID distinto)
-- OSM: búsqueda offline con assets, radio, orden ascendente verificados en `places_validation_test.dart`
+- Outbox D3 final: `users/{uid}/weight_history/{yyyy-MM-dd}` — solo `kg number`, `date Timestamp`, `uid`; sin cambio de esquema Firestore
+- AppDelegate/UIScene/Firebase init analizados y justificados (sección E)
+- Plist productivo verificado restaurado antes del commit `6bd4da9`
 
 **Observaciones pendientes (no bloquean aceptación funcional):**
-1. ~~Recorrido visual en simulador iOS~~ — **COMPLETADO** (2026-11-30): app arranca en iPhone 18 Pro
-   simulator; error `duplicate-app` resuelto. Capturas en `docs/screenshots/`.
-2. ~~Integration tests de weight_history (T7, T8, T9)~~ — **COMPLETADO** (2026-11-30): 9/9 tests
-   pasan en simulador contra Firebase Emulator Suite. `All tests passed!` en 19 s.
-3. Diálogos de permisos GPS reales del SO y botón "Indicaciones" (launchUrl): validados solo a nivel de lógica de servicio; requieren simulador con sesión de usuario real.
-4. Sincronización Firestore entre dos instancias simultáneas: no ejecutado (requiere Firebase real).
+1. ~~Recorrido visual en simulador iOS~~ — **COMPLETADO** (2026-11-30): app arranca sin crash.
+2. ~~Integration tests weight_history (T7, T8, T9)~~ — **COMPLETADO** (2026-11-30): 9/9 pasan.
+3. ~~AppDelegate/UIScene/FirebaseAppDelegateProxyEnabled~~ — **COMPLETADO** (ver sección E).
+4. ~~Restauración segura del plist~~ — **VERIFICADO** (ver sección E).
+5. Diálogos de permisos GPS reales del SO y botón "Indicaciones" (launchUrl): validados solo a nivel de lógica de servicio; requieren simulador con sesión de usuario real.
+6. Sincronización Firestore entre dos instancias simultáneas: no ejecutado (requiere Firebase real con protocolo de aceptación).
 
-Ninguna de estas observaciones representa un defecto en el código; son validaciones de entorno que requieren hardware o servicios reales.
+Ninguna observación pendiente representa un defecto en el código. Son validaciones de entorno que requieren hardware o cuenta de producción autorizada.
 
 ---
 
-*Generado el 2026-11-30 · Rama `ccortinez/remediacion-s678` · Commit `b2c2fd0` · Actualizado post-revisión Codex 2026-11-30 (D1–D4, 292 tests)*
+*Generado el 2026-11-30 · Rama `ccortinez/remediacion-s678` · Commit `6bd4da9` · Actualizado post-aceptación Codex 2026-11-30 (D1–D4 aprobados, 321 tests, 9/9 integración, iOS observaciones resueltas)*
