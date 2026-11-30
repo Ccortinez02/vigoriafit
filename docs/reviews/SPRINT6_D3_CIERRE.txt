@@ -1,0 +1,91 @@
+Sprint 6 — cierre local D3 sobre dd88438
+
+Veredicto: D3 APROBADO para pasar a aceptación real con esta corrección.
+No equivale a cierre del Sprint 6 ni acredita el binario iOS contra producción.
+
+Defecto reproducido en dd88438:
+Un delete fallido deja tombstone local, pero al reiniciar no se reenvía. Prueba
+AppStore real + Firestore controlado: esperado segundo delete; observado uno.
+También se verificó envío simultáneo de set/delete/set del mismo documento.
+El contador global protege confirmaciones, pero no serializa esos envíos.
+
+Corrección:
+- Outbox persistente por cuenta: una instantánea local contiene valores,
+  pendientes, borrados y estado de migración. Se importan preferencias antiguas
+  y se mantienen sus claves como espejo; no cambia el esquema de Firestore.
+- Una operación en vuelo por UID/día. Nuevas ediciones se agrupan en la última
+  intención, y se envían después de completar la anterior, incluso si falla.
+- Confirmación exige UID, epoch y secuencia vigentes, tanto en set como delete.
+- Replay al cargar, volver a primer plano o invocar syncWeightHistory. El SDK
+  retiene las escrituras ante desconexión temporal; errores definitivos quedan
+  pendientes hasta ese reintento, sin bucle ilimitado.
+- Merge prioriza operaciones pendientes, conserva migraciones parcialmente
+  fallidas y evita que una lectura anterior sobrescriba una edición confirmada.
+- Una lectura fallida tampoco impide reintentar las operaciones persistidas.
+
+Evidencia:
+flutter test --no-pub --reporter expanded: 321/321 PASS.
+flutter analyze --no-pub lib/services/store.dart test/weight_outbox_test.dart:
+No issues found.
+El análisis global detectó advertencias preexistentes en la sonda D2 por dobles
+que implementan clases sealed; no se modificó D2 para silenciarlas.
+11 regresiones nuevas en test/weight_outbox_test.dart ejercitan AppStore real,
+con Firestore inyectado y confirmaciones/fallos controlables; NO son pruebas
+contra el servicio remoto. Las reproducciones históricas también pasan.
+Las 9 integraciones iOS son evidencia informada por Claude en dd88438, no
+reejecutada para esta corrección. T7/T8 no se han cambiado.
+
+Casos nuevos comprobados:
+1. Delete fallido, reinicio y reenvío efectivo.
+2. Set/delete/re-add: una sola operación en vuelo y valor remoto final correcto.
+3. ACK anterior, edición nueva fallida, reinicio y recuperación del valor nuevo.
+4. A→B: ACK A no limpia B ni envía datos de A a B.
+5. A→B→A: ACK de sesión anterior no confirma edición nueva.
+6. Delete en vuelo seguido de recreación del mismo día.
+7. Migración con un éxito y un fallo, reinicio y reenvío solo del pendiente.
+8. Edición pendiente frente a valor remoto anterior.
+9. GET demorado anterior a una edición ya confirmada.
+10. Borrado en otra instalación, caché antigua y edición de otra fecha.
+11. Fallo de lectura con reintento de borrado pendiente.
+
+Contrato remoto intacto:
+users/{uid}/weight_history/{yyyy-MM-dd}; solo kg number, date Timestamp, uid.
+No reglas, índices, App Check, usuarios ni otros servicios modificados.
+El orden garantizado es por documento dentro del cliente; ediciones simultáneas
+independientes desde dos dispositivos conservan la semántica de Firestore de
+última escritura. No se introduce resolución distribuida de conflictos.
+
+Pendientes iOS ya conocidos:
+No cambios a main.dart, AppDelegate, Info.plist ni capturas. La compatibilidad
+UIScene/registro de plugins y el vínculo entre captura y binario siguen sin
+nueva evidencia. Deben comprobarse con el artefacto utilizado en aceptación.
+
+PROTOCOLO PREPARADO PARA ACEPTACIÓN REAL — requiere autorización separada
+Proyecto: vigoria-fe224, conservar Spark y configuración actual.
+Autorizar exactamente dos cuentas sintéticas A/B creadas desde Flutter,
+escrituras limitadas a sus perfiles y datos de Sprint 6, y limpieza posterior
+exclusiva de esos datos/subcolecciones y cuentas. Guardar manifest de sus UID
+sin contraseñas/tokens. No probar con usuarios existentes.
+Usar dos instalaciones Flutter, al menos un dispositivo físico iOS. Identificar
+commit y binario, revisar plist productivo empaquetado y USE_EMULATOR=false.
+No activar funcionalidades Gemini, eliminación de cuenta vía Functions ni
+flujos de sprints 7/8. La limpieza se hará explícitamente por UID autorizado,
+sin desplegar Functions. La limpieza administrativa no sustituye pruebas UI.
+
+A/I1: registrar tres pesos en días distintos, editar uno sin duplicar y borrar
+otro. Confirmar desde el SDK autenticado con Source.server y ACK; comparar
+valores y claves. Logout/login, reinicio y recuperación en I2 limpia.
+A/I1↔I2: borrar un día, mantener caché vieja en otra instalación, editar otro
+día y reconectar. El borrado no debe reaparecer. Repetir con edición offline,
+delete offline, reinicio y reconexión. Registrar esperado/observado.
+A: completar sesiones con series y cargas conocidas; recuperar en I2,
+comprobar máximos, gráficos y sugerencias. Reabrir sin duplicados.
+Logros: provocar umbral conocido, verificar estado y notificación única,
+recuperación conforme al criterio original entre instalaciones.
+B: comprobar ausencia de datos A; intentar acceso cruzado desde cliente
+Firebase autenticado y exigir PERMISSION_DENIED. Cambiar A→B→A con una lectura
+demorada y verificar aislamiento en las pantallas.
+Documentar PASS/FAIL con capturas del binario identificado y lecturas desde
+Flutter. No sustituir estos pasos por consultas administrativas.
+Al terminar, limpiar solo recursos creados para A/B y borrar ambas cuentas
+según autorización. Conservar informe sin información sensible.

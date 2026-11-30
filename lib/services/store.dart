@@ -27,7 +27,7 @@ import 'water_service.dart';
 import 'workout_session_service.dart';
 
 /// Perfil remoto por UID y registros locales separados por cuenta.
-class AppStore extends ChangeNotifier {
+class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   AppStore({
     required AccountAuth auth,
     required ProfileRepository profiles,
@@ -35,7 +35,9 @@ class AppStore extends ChangeNotifier {
     WorkoutSessionService? sessionService,
     FoodService? foodService,
     WaterService? waterService,
-  }) : _auth = auth,
+    FirebaseFirestore? weightFirestore,
+  }) : _weightFirestoreOverride = weightFirestore,
+       _auth = auth,
        _profiles = profiles,
        _clearReminders =
            clearReminders ??
@@ -46,6 +48,13 @@ class AppStore extends ChangeNotifier {
        sessions = sessionService ?? WorkoutSessionService(),
        foods    = foodService  ?? FoodService(),
        waters   = waterService ?? WaterService() {
+    // Pure Dart store consumers may have no widget binding.
+    try {
+      _weightBinding = WidgetsBinding.instance;
+      _weightBinding!.addObserver(this);
+    } on FlutterError {
+      // Foreground retry is only relevant when hosted by the Flutter UI.
+    }
     foods.addListener(notifyListeners);
     waters.addListener(notifyListeners);
   }
@@ -61,6 +70,8 @@ class AppStore extends ChangeNotifier {
   /// Servicios de nutrición e hidratación (Sprint 5).
   final FoodService  foods;
   final WaterService waters;
+  final FirebaseFirestore? _weightFirestoreOverride;
+  FirebaseFirestore? get _weightFirestore => _weightFirestoreOverride ?? _firestore;
   final AccountAuth _auth;
   final ProfileRepository _profiles;
   final Future<void> Function() _clearReminders;
@@ -143,6 +154,12 @@ class AppStore extends ChangeNotifier {
   // Mapa dayKey → seq de la última operación enviada para esa clave.
   // Se limpia en cada cambio de cuenta (junto con _pendingWeightKeys).
   final Map<String, int> _lastWriteSeq = {};
+  static const _kWeightOutbox = 'brio_weight_outbox_v1';
+  final Set<String> _weightInFlight = {};
+  Future<void> _weightCacheQueue = Future<void>.value();
+  bool _weightsSyncedOnce = false;
+  bool _weightDisposed = false;
+  WidgetsBinding? _weightBinding;
   bool _workoutReminderOn = false;
   int _workoutHour = 18;
   int _workoutMinute = 0;
@@ -250,6 +267,8 @@ class AppStore extends ChangeNotifier {
         final storage = await SharedPreferences.getInstance();
         if (epoch != _epoch) return;
         final p = AccountPreferences(storage, user.uid);
+        await _weightCacheQueue.catchError((Object _) {});
+        if (epoch != _epoch) return;
         _accountPrefs = p;
         _readAccountCache(p);
         await sessions.loadForUser(p);
@@ -358,6 +377,18 @@ class AppStore extends ChangeNotifier {
     _pendingWeightKeys
       ..clear()
       ..addAll(p.getStringList(_kPendingWeightKeys) ?? []);
+    _weightsSyncedOnce = p.getBool(_kWeightsSyncedOnce) ?? false;
+    final weightState = p.getString(_kWeightOutbox);
+    if (weightState != null) {
+      final state = jsonDecode(weightState) as Map<String, dynamic>;
+      _weights..clear()..addAll((state['weights'] as List).cast<String>().map(WeightEntry.fromJson));
+      _pendingWeightKeys..clear()..addAll((state['pending'] as List).cast<String>());
+      _deletedWeightKeys..clear()..addAll((state['deleted'] as List).cast<String>());
+      _weightsSyncedOnce = state['syncedOnce'] == true;
+    }
+    for (final k in {..._pendingWeightKeys, ..._deletedWeightKeys}) {
+      _lastWriteSeq[k] = ++_writeSeq;
+    }
     _workoutReminderOn = p.getBool(_kWorkoutReminder) ?? false;
     _workoutHour = p.getInt(_kWorkoutHour) ?? 18;
     _workoutMinute = p.getInt(_kWorkoutMinute) ?? 0;
@@ -399,6 +430,8 @@ class AppStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _weightDisposed = true;
+    _weightBinding?.removeObserver(this);
     _authSubscription?.cancel();
     super.dispose();
   }
@@ -979,22 +1012,9 @@ class AppStore extends ChangeNotifier {
     _weights.removeWhere((w) => dayKey(w.date) == k);
     _weights.add(WeightEntry(DateTime.now(), kg));
     _weights.sort((a, b) => a.date.compareTo(b.date));
-    // Si el usuario re-añade un día que había eliminado, limpiar el tombstone.
-    if (_deletedWeightKeys.remove(k)) {
-      final cache = _accountPrefs;
-      if (cache != null) {
-        await cache.setStringList(
-            _kDeletedWeightKeys, _deletedWeightKeys.toList());
-      }
-    }
-    // Marcar como escritura pendiente para distinguirla de caché descargada.
+    _deletedWeightKeys.remove(k);
     _pendingWeightKeys.add(k);
     _lastWriteSeq[k] = ++_writeSeq;
-    final pendingCache = _accountPrefs;
-    if (pendingCache != null) {
-      await pendingCache.setStringList(
-          _kPendingWeightKeys, _pendingWeightKeys.toList());
-    }
     await _persistWeightChange(kg);
   }
 
@@ -1002,14 +1022,9 @@ class AppStore extends ChangeNotifier {
     final epoch = _epoch;
     final cache = _accountPrefs;
     if (cache == null) throw StateError('No hay una sesión lista.');
-    final entries = _weights.map((e) => e.toJson()).toList();
-    await cache.setStringList(_kWeights, entries);
-    if (epoch != _epoch) throw StateError('La sesión cambió.');
-    // Solo sincronizar escrituras pendientes, no toda la caché local.
-    final toSync = _weights
-        .where((w) => _pendingWeightKeys.contains(dayKey(w.date)))
-        .toList();
-    if (toSync.isNotEmpty) _syncWeightsToFirestore(toSync);
+    await _persistWeightOutbox();
+    if (epoch != _epoch || _weightDisposed) throw StateError('La sesión cambió.');
+    _flushWeightOutbox();
     if (profileKg != null) {
       final updated = _profile.copy()..weightKg = profileKg;
       _profile = updated;
@@ -1031,191 +1046,148 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  /// Sincroniza el historial de pesos con Firestore. Idempotente: usa dayKey
-  /// como doc ID, por lo que reintentar no duplica entradas. Se ejecuta en
-  /// segundo plano; los fallos individuales no interrumpen la UI.
-  void _syncWeightsToFirestore(List<WeightEntry> entries) {
+  /// One durable snapshot avoids restoring a pending key with an older value.
+  /// Legacy keys remain mirrored for compatibility with existing installations.
+  Future<void> _persistWeightOutbox() {
+    final cache = _accountPrefs;
+    if (cache == null) return Future<void>.value();
+    final weights = _weights.map((w) => w.toJson()).toList();
+    final pending = _pendingWeightKeys.toList();
+    final deleted = _deletedWeightKeys.toList();
+    final synced = _weightsSyncedOnce;
+    final snapshot = jsonEncode({'weights': weights, 'pending': pending,
+      'deleted': deleted, 'syncedOnce': synced});
+    final next = _weightCacheQueue.catchError((Object _) {}).then((_) async {
+      if (!await cache.setString(_kWeightOutbox, snapshot)) {
+        throw StateError('No se pudo guardar el historial pendiente.');
+      }
+      await cache.setStringList(_kWeights, weights);
+      await cache.setStringList(_kPendingWeightKeys, pending);
+      await cache.setStringList(_kDeletedWeightKeys, deleted);
+      await cache.setBool(_kWeightsSyncedOnce, synced);
+    });
+    _weightCacheQueue = next;
+    return next;
+  }
+
+  bool _weightSessionIsCurrent(String uid, int epoch) =>
+      !_weightDisposed && !_deletionStarted && _epoch == epoch && _account?.uid == uid;
+
+  /// Retry retained operations on foreground/login, including failed deletes.
+  /// The SDK itself retains writes while its network is temporarily unavailable.
+  Future<void> syncWeightHistory() async {
     final uid = _account?.uid;
-    final db = _firestore;
-    if (uid == null || db == null || _deletionStarted) return;
-    final col = db
-        .collection('users')
-        .doc(uid)
-        .collection('weight_history');
-    for (final e in entries) {
-      final dk = dayKey(e.date);
-      // Capturar uid y número de secuencia ANTES del gap asíncrono de red.
-      // _writeSeq nunca se resetea: incluso A→B→A o delete+re-add producen
-      // un seq mayor que cualquier operación anterior en vuelo.
-      final capturedUid = uid;
-      _lastWriteSeq.putIfAbsent(dk, () => ++_writeSeq);
-      final capturedSeq = _lastWriteSeq[dk]!;
-      col.doc(dk).set({
-        'kg': e.kg,
-        'date': Timestamp.fromDate(e.date),
-        'uid': uid,
-      }).then((_) async {
-        // Confirmar solo si esta operación sigue siendo la vigente para esta cuenta.
-        if (_account?.uid != capturedUid) return;
-        if ((_lastWriteSeq[dk] ?? -1) != capturedSeq) return;
-        if (_pendingWeightKeys.remove(dk)) {
-          _lastWriteSeq.remove(dk);
-          final cache = _accountPrefs;
-          if (cache != null) {
-            await cache.setStringList(
-                _kPendingWeightKeys, _pendingWeightKeys.toList());
-          }
-        }
-      }).catchError((_) {
-        // Fallo de red: la clave permanece pendiente para reintento.
-      });
+    if (uid == null || _weightDisposed || _deletionStarted) return;
+    await _mergeRemoteWeights(uid, _epoch);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(syncWeightHistory());
+  }
+
+  /// At most one remote operation per UID/day. Intermediate edits are coalesced
+  /// to the latest durable intent; an old completion cannot acknowledge it.
+  void _flushWeightOutbox() {
+    final uid = _account?.uid;
+    final db = _weightFirestore;
+    if (uid == null || db == null || !_weightSessionIsCurrent(uid, _epoch)) return;
+    for (final k in {..._pendingWeightKeys, ..._deletedWeightKeys}) {
+      final path = 'users/$uid/weight_history/$k';
+      if (!_weightInFlight.add(path)) continue;
+      final epoch = _epoch;
+      final seq = _lastWriteSeq.putIfAbsent(k, () => ++_writeSeq);
+      final deleting = _deletedWeightKeys.contains(k);
+      final entries = _weights.where((w) => dayKey(w.date) == k);
+      if (!deleting && entries.isEmpty) { _weightInFlight.remove(path); continue; }
+      final entry = deleting ? null : entries.first;
+      unawaited(_sendWeightOperation(db, uid, epoch, k, path, seq, entry));
     }
   }
 
-  /// Carga el historial de pesos remoto (últimos 365 días) y lo fusiona con el local.
-  ///
-  /// Reglas de fusión:
-  /// - Los registros eliminados localmente (tombstones en [_deletedWeightKeys]) no
-  ///   se restauran aunque el remoto aún los tenga.
-  /// - El remoto prevalece sobre el local en conflictos del mismo dayKey.
-  /// - Los registros locales anteriores a 365 días se conservan sin borrarlos.
-  /// - Primera sesión con sincronización: sube los locales más recientes.
-  ///
-  /// Se llama al iniciar sesión; errores de red no bloquean el arranque.
-  Future<void> _mergeRemoteWeights(String uid, int sessionEpoch) async {
-    final db = _firestore;
-    if (db == null) return;
-    // Salir inmediatamente si la sesión cambió o la eliminación está en curso.
-    if (_deletionStarted || _epoch != sessionEpoch) return;
+  Future<void> _sendWeightOperation(FirebaseFirestore db, String uid, int epoch,
+      String k, String path, int seq, WeightEntry? entry) async {
     try {
-      final cutoff = Timestamp.fromDate(
-        DateTime.now().subtract(const Duration(days: 365)),
-      );
-      final snap = await db
-          .collection('users')
-          .doc(uid)
-          .collection('weight_history')
-          .where('date', isGreaterThan: cutoff)
-          .get(const GetOptions(source: Source.server))
-          .timeout(const Duration(seconds: 15));
-
-      // Verificar validez de sesión tras el gap asíncrono de red.
-      if (_deletionStarted || _epoch != sessionEpoch) return;
-
-      final cache = _accountPrefs;
-      final hasSyncedOnce = cache?.getBool(_kWeightsSyncedOnce) ?? false;
-      final now = DateTime.now();
-      final cutoffDate = now.subtract(const Duration(days: 365));
-
-      if (snap.docs.isEmpty) {
-        if (hasSyncedOnce) {
-          // Remoto vacío tras sincronización previa: el usuario borró todo en otro
-          // dispositivo. Eliminar entradas recientes no-pending del local.
-          final toKeep = _weights.where((w) {
-            final k = dayKey(w.date);
-            return w.date.isBefore(cutoffDate) || _pendingWeightKeys.contains(k);
-          }).toList();
-          if (_deletionStarted || _epoch != sessionEpoch) return;
-          _weights
-            ..clear()
-            ..addAll(toKeep);
-          _weights.sort((a, b) => a.date.compareTo(b.date));
-          if (cache != null) {
-            await cache.setStringList(
-                _kWeights, _weights.map((e) => e.toJson()).toList());
-          }
-          // Subir entradas pendientes al remoto (asignar seq nuevo para re-uploads).
-          final pending = _weights
-              .where((w) => _pendingWeightKeys.contains(dayKey(w.date)))
-              .toList();
-          if (pending.isNotEmpty) {
-            for (final w in pending) { _lastWriteSeq[dayKey(w.date)] = ++_writeSeq; }
-            _syncWeightsToFirestore(pending);
-          }
-        } else {
-          // Primera sincronización: marcar entradas recientes como pendientes antes
-          // de subir. Si las escrituras fallan, el siguiente merge (syncedOnce=true
-          // + remoto vacío) preservará estas entradas al encontrarlas en pending.
-          final recent = _weights.where((w) => !w.date.isBefore(cutoffDate)).toList();
-          for (final w in recent) {
-            final k = dayKey(w.date);
-            _pendingWeightKeys.add(k);
-            _lastWriteSeq[k] = ++_writeSeq;
-          }
-          if (cache != null) {
-            await cache.setStringList(
-                _kPendingWeightKeys, _pendingWeightKeys.toList());
-          }
-          _syncWeightsToFirestore(recent);
-          if (cache != null) await cache.setBool(_kWeightsSyncedOnce, true);
-        }
-        return;
+      // Never send an intent whose durable snapshot is still being written.
+      await _weightCacheQueue;
+      if (!_weightSessionIsCurrent(uid, epoch) || _lastWriteSeq[k] != seq) return;
+      final ref = db.collection('users').doc(uid).collection('weight_history').doc(k);
+      if (entry == null) {
+        await ref.delete();
+      } else {
+        await ref.set({'kg': entry.kg, 'date': Timestamp.fromDate(entry.date), 'uid': uid});
       }
-
-      // Remoto tiene datos: construir mapa desde servidor.
-      final remoteMap = <String, WeightEntry>{};
-      for (final doc in snap.docs) {
-        final d = doc.data();
-        final kg = (d['kg'] as num?)?.toDouble();
-        final ts = d['date'] as Timestamp?;
-        if (kg == null || ts == null || !isValidWeightKg(kg)) continue;
-        if (_deletedWeightKeys.contains(doc.id)) continue;
-        remoteMap[doc.id] = WeightEntry(ts.toDate(), kg);
-      }
-
-      // Preservar entradas locales anteriores a 365 días (no descargadas).
-      final localOld = <String, WeightEntry>{
-        for (final w in _weights)
-          if (w.date.isBefore(cutoffDate)) dayKey(w.date): w,
-      };
-
-      // Remoto como base para el período reciente.
-      final merged = Map<String, WeightEntry>.from(remoteMap);
-
-      // Pendientes locales tienen prioridad sobre el remoto: una edición local
-      // no confirmada (p.ej. 72 kg) debe sobrescribir un valor remoto antiguo
-      // (p.ej. 70 kg) y mantenerse en pending hasta recibir confirmación.
-      final stillPending = <String>[];
-      for (final w in _weights) {
-        final k = dayKey(w.date);
-        if (_pendingWeightKeys.contains(k)) {
-          merged[k] = w; // sobrescribe el valor remoto si ya existía
-          stillPending.add(k);
-        }
-      }
-      // Claves pending no encontradas en _weights locales: ya eliminadas.
-      _pendingWeightKeys.removeWhere((k) => !stillPending.contains(k));
-      _lastWriteSeq.removeWhere((k, _) => !stillPending.contains(k));
-      if (cache != null) {
-        await cache.setStringList(
-            _kPendingWeightKeys, _pendingWeightKeys.toList());
-      }
-
-      // Verificar nuevamente antes de modificar estado en memoria.
-      if (_deletionStarted || _epoch != sessionEpoch) return;
-
-      _weights
-        ..clear()
-        ..addAll(localOld.values)
-        ..addAll(merged.values);
-      _weights.sort((a, b) => a.date.compareTo(b.date));
-
-      if (cache != null) {
-        await cache.setStringList(
-            _kWeights, _weights.map((e) => e.toJson()).toList());
-        await cache.setBool(_kWeightsSyncedOnce, true);
-      }
-
-      // Sincronizar pendientes que el remoto aún no tiene (asignar seq nuevo).
-      if (stillPending.isNotEmpty) {
-        final toSync = _weights
-            .where((w) => stillPending.contains(dayKey(w.date)))
-            .toList();
-        for (final w in toSync) { _lastWriteSeq[dayKey(w.date)] = ++_writeSeq; }
-        _syncWeightsToFirestore(toSync);
-      }
+      if (!_weightSessionIsCurrent(uid, epoch) || _lastWriteSeq[k] != seq) return;
+      _pendingWeightKeys.remove(k);
+      _deletedWeightKeys.remove(k);
+      // Retain the sequence so an older read cannot overwrite this confirmed edit.
+      await _persistWeightOutbox();
     } catch (_) {
-      // Error de red: continuar con datos locales sin interrumpir el arranque.
+      // Retain the durable intent for the next explicit/foreground/login retry.
+    } finally {
+      _weightInFlight.remove(path);
+      if (!_weightDisposed && _account?.uid == uid &&
+          (_epoch != epoch || _lastWriteSeq[k] != seq)) {
+        _flushWeightOutbox();
+      }
+    }
+  }
+
+  Future<void> _mergeRemoteWeights(String uid, int sessionEpoch) async {
+    final db = _weightFirestore;
+    if (db == null || !_weightSessionIsCurrent(uid, sessionEpoch)) return;
+    final readSeq = _writeSeq;
+    final pendingAtRead = {..._pendingWeightKeys, ..._deletedWeightKeys};
+    try {
+      final cutoff = DateTime.now().subtract(const Duration(days: 365));
+      final snap = await db.collection('users').doc(uid).collection('weight_history')
+          .where('date', isGreaterThan: Timestamp.fromDate(cutoff))
+          .get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 15));
+      if (!_weightSessionIsCurrent(uid, sessionEpoch)) return;
+      final local = {for (final w in _weights) dayKey(w.date): w};
+      final merged = <String, WeightEntry>{};
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final kg = (data['kg'] as num?)?.toDouble();
+        final date = data['date'];
+        if (kg != null && isValidWeightKg(kg) && date is Timestamp) {
+          merged[doc.id] = WeightEntry(date.toDate(), kg);
+        }
+      }
+      // Migrate legacy cache even if a previous partial upload populated remote.
+      // Existing remote values win unless the local entry is explicitly pending.
+      if (!_weightsSyncedOnce) {
+        for (final e in local.entries) {
+          if (!e.value.date.isBefore(cutoff) && !merged.containsKey(e.key) &&
+              !_deletedWeightKeys.contains(e.key)) {
+            _pendingWeightKeys.add(e.key);
+            _lastWriteSeq.putIfAbsent(e.key, () => ++_writeSeq);
+          }
+        }
+      }
+      for (final e in local.entries) {
+        if (e.value.date.isBefore(cutoff) || _pendingWeightKeys.contains(e.key) ||
+            pendingAtRead.contains(e.key) || (_lastWriteSeq[e.key] ?? 0) > readSeq) {
+          merged[e.key] = e.value;
+        }
+      }
+      for (final k in {..._deletedWeightKeys, ...pendingAtRead, ..._lastWriteSeq.keys}) {
+        if (_deletedWeightKeys.contains(k) ||
+            (!local.containsKey(k) && (pendingAtRead.contains(k) || (_lastWriteSeq[k] ?? 0) > readSeq))) {
+          merged.remove(k);
+        }
+      }
+      // No await between taking the latest local state and applying the merge.
+      _weights..clear()..addAll(merged.values);
+      _weights.sort((a, b) => a.date.compareTo(b.date));
+      _weightsSyncedOnce = true;
+      await _persistWeightOutbox();
+      if (!_weightSessionIsCurrent(uid, sessionEpoch)) return;
+      notifyListeners();
+    } catch (_) {
+      // A failed read must not prevent replaying durable writes/deletes.
+    } finally {
+      if (_weightSessionIsCurrent(uid, sessionEpoch)) _flushWeightOutbox();
     }
   }
 
@@ -1346,11 +1318,6 @@ class AppStore extends ChangeNotifier {
     // Marcar como escritura pendiente.
     _pendingWeightKeys.add(dayKeyStr);
     _lastWriteSeq[dayKeyStr] = ++_writeSeq;
-    final pendingCache = _accountPrefs;
-    if (pendingCache != null) {
-      await pendingCache.setStringList(
-          _kPendingWeightKeys, _pendingWeightKeys.toList());
-    }
     await _persistWeightChange(i == _weights.length - 1 ? newKg : null);
   }
 
@@ -1360,41 +1327,9 @@ class AppStore extends ChangeNotifier {
     _weights.removeAt(index);
     // Ya no es una escritura pendiente: persistir inmediatamente.
     _pendingWeightKeys.remove(dayKeyStr);
-    _lastWriteSeq.remove(dayKeyStr);  // _writeSeq no se resetea
-    // Registrar como eliminado antes de cualquier operación asíncrona.
-    // El merge posterior omitirá esta clave incluso si Firestore aún la tiene.
+    _lastWriteSeq[dayKeyStr] = ++_writeSeq;
     _deletedWeightKeys.add(dayKeyStr);
-    // Sin mediciones se conserva el último peso conocido del perfil.
     await _persistWeightChange(_weights.isEmpty ? null : _weights.last.kg);
-    // Persistir las claves eliminadas y la lista de pendientes actualizada.
-    final cache = _accountPrefs;
-    if (cache != null) {
-      await cache.setStringList(
-          _kDeletedWeightKeys, _deletedWeightKeys.toList());
-      await cache.setStringList(
-          _kPendingWeightKeys, _pendingWeightKeys.toList());
-    }
-    // Remove from Firestore: al confirmar, limpiar el tombstone local.
-    final uid = _account?.uid;
-    final db = _firestore;
-    if (uid != null && db != null) {
-      db
-          .collection('users')
-          .doc(uid)
-          .collection('weight_history')
-          .doc(dayKeyStr)
-          .delete()
-          .then((_) async {
-        _deletedWeightKeys.remove(dayKeyStr);
-        final c = _accountPrefs;
-        if (c != null) {
-          await c.setStringList(
-              _kDeletedWeightKeys, _deletedWeightKeys.toList());
-        }
-      }).catchError((_) {
-        // Fallo de red: el tombstone local sigue activo hasta el próximo intent.
-      });
-    }
   }
 
   // ── Logros: notificación idempotente (#201–#203) ──────────────────────────
