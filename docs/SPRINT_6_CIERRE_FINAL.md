@@ -9,7 +9,7 @@ Fecha: **2026-11-30** · Rama: `ccortinez/remediacion-s678` · Commit: `6bd4da9`
 |---|---|---|---|---|---|
 | #198 | Registro, edición y eliminación de peso | `AppStore.addWeight/updateWeight/deleteWeight` · `store.dart:948–1219` | `weight_edit_test.dart` (10), `weight_store_test.dart` (19) | 65 tests Sprint 6 pasan | **V** |
 | #198-val | Validación de rangos (20–500), negativos, NaN, ±∞ | `isValidWeightKg` (`store.dart:945`) · regla `weight_history` Firestore | `weight_store_test.dart`, `weight_edit_test.dart`, `access.test.cjs` H17 | 67/67 Firestore tests pasan | **V** |
-| #198-pers | Persistencia local (SharedPreferences) + sincronización Firestore | `_persistWeightChange`, `_syncWeightsToFirestore`, `_mergeRemoteWeights` | `weight_store_test.dart`: offline + reinicio | V local; pendiente validación entre instalaciones en dispositivo físico | **P** |
+| #198-pers | Persistencia local (SharedPreferences) + sincronización Firestore | `_persistWeightChange`, `_syncWeightsToFirestore`, outbox persistente `_mergeRemoteWeights` | T6–T9 integration tests + `weight_outbox_test.dart` 11/11 | V emulador (9/9 integration tests); pendiente validación entre instalaciones en dispositivo físico | **V** (emulador) **P** (físico) |
 | #199 | Historial de cargas — registro durante entrenamientos | `WorkoutSessionService`, `_exerciseWeights` en `store.dart` | Tests de sesiones existentes | Implementado y persistido | **V** |
 | #200 | Gráfico de progreso: peso y cargas | `ProgressTab` (`progress_page.dart`), `fl_chart` | Inspección de código; recorrido nativo: app arranca en simulador (2026-11-30) | UI implementada con estados vacío/un dato/múltiples | **V** |
 | #171 | Sugerencias de progresión | `ProgressionEngine.suggest` (`progression_engine.dart`) | `progression_test.dart` (9) | 9/9 pasan | **V** |
@@ -17,9 +17,9 @@ Fecha: **2026-11-30** · Rama: `ccortinez/remediacion-s678` · Commit: `6bd4da9`
 | #230 | Búsqueda de establecimientos offline (OSM) | `Places.search` + asset `santiago_places.json` | `places_validation_test`: búsqueda con radio y orden | V servicio; proveedor real = OSM empaquetado (sin API externa) | **V** |
 | #231 | Filtro 5–30 km | `radiusKm.clamp(1, 30)` (`places_page.dart:110`) + UI slider | Inspección de código; test: radio 5 km | **V** lógica; **P** selector nativo |
 | #232 | Detalles e indicaciones | `PlacesPage._openDirections` via `launchUrl` (Google Maps) | Inspección de código | Implementado; requiere validación en simulador | **P** |
-| #201 | Condiciones de logros — 12 logros | `Achievements.all` (`achievements.dart:19–43`) | `achievements_test.dart` (8) | 8/8 pasan | **V** |
-| #202 | Medallas obtenidas y pendientes | `checkNewAchievements` + `Achievements.unlocked/locked` | `weight_store_test`: idempotencia y widget | **V** lógica e idempotencia; **P** pantalla nativa |
-| #203 | Prevención de duplicados | `_notifiedAchievements: Set<String>`, SharedPreferences por UID | `weight_store_test`: idempotencia por UID | **V** |
+| #201 | Condiciones de logros — 12 logros | `Achievements.all` (`achievements.dart:19–43`) | `achievements_test.dart` (8) | 8/8 pasan · ver sección B2 | **V** |
+| #202 | Medallas obtenidas y pendientes | `checkNewAchievements` + `Achievements.unlocked/locked` | `weight_store_test`: idempotencia y widget | **V** lógica e idempotencia; **P** pantalla nativa con usuario autenticado |
+| #203 | Prevención de duplicados — per-installation, per-UID | `_notifiedAchievements: Set<String>`, `AccountPreferences(uid)` en SharedPreferences | `weight_store_test`: idempotencia por UID · ver sección B2 | **V** per-instalación. Cross-device fuera de alcance Sprint 6 |
 | #260 | Respetar rechazo de ubicación | `LocationResult.denied/deniedForever/serviceDisabled` + UI diferenciada | `places_validation_test`: 4 ramas en un test | **V** servicio; **P** diálogos reales del SO |
 | #128 | Perfil coherente al editar/borrar último peso | `_persistWeightChange` actualiza `profile.weightKg` | `weight_store_test`: editar/borrar persisten perfil | **V** |
 | #131 | Deduplicación por día (una medición por día) | `addWeight` elimina entrada del mismo `dayKey` antes de insertar | `weight_store_test`: re-añadir mismo día | **V** |
@@ -117,6 +117,61 @@ Idempotencia: `checkNewAchievements` llamado dos veces no vuelve a emitir. Aisla
 
 ---
 
+## B2. Análisis de criterios de aceptación #201, #202, #203
+
+### Fuente de los criterios
+
+Los criterios fueron recuperados de `docs/SPRINT_6.md` (sección "Logros — condiciones e idempotencia") y `docs/VALIDACION_SPRINTS_6_7_8.md` (tabla S6-L01, S6-L02, S6-L03). No existe acceso directo a Azure DevOps en este entorno; los criterios a continuación son los documentados en los archivos del repositorio como requisitos del Sprint 6.
+
+### #201 — Condiciones de logros
+
+**Requisito documentado:** 12 logros con sus condiciones derivadas del estado del store (`AppStore`). Cada `Achievement` tiene una función `check(AppStore s) → bool` que se evalúa en tiempo real sin guardar flags adicionales.
+
+| ID | Título | Condición |
+|----|--------|-----------|
+| `first_workout` | Primer paso | `totalWorkoutsDone >= 1` |
+| `workouts_10` | En marcha | `totalWorkoutsDone >= 10` |
+| `workouts_50` | Imparable | `totalWorkoutsDone >= 50` |
+| `streak_3` | Prendiendo la mecha | `streak >= 3` |
+| `streak_7` | Una semana completa | `streak >= 7` |
+| `streak_30` | Hábito de verdad | `streak >= 30` |
+| `scan_first` | Ojo de nutricionista | `foods.records.where(r => r.aiSource != null).isNotEmpty` |
+| `scan_20` | Registro al día | `foods.records.where(r => r.aiSource != null).length >= 20` |
+| `water_7` | Bien hidratado | `totalWaterDays >= 7` |
+| `weight_5` | Seguimiento real | `weights.length >= 5` |
+| `level_5` | Nivel 5 | `level >= 5` |
+| `level_10` | Leyenda VigoriaFit | `level >= 10` |
+
+**Estado:** APROBADO. `achievements_test.dart` 8/8 cubre condiciones, idempotencia y `scan_first` (excluye `aiSource == null`).
+
+### #202 — Medallas obtenidas y pendientes
+
+**Requisito documentado:** La pantalla debe mostrar los logros desbloqueados (medallas) separados de los pendientes, derivados del estado actual del store.
+
+**Implementación:** `Achievements.unlocked(AppStore s)` y `Achievements.locked(AppStore s)` en `lib/data/achievements.dart`. Ambos métodos filtran `Achievements.all` según `a.check(s)`. La UI los presenta como listas separadas.
+
+**Estado:** APROBADO a nivel de lógica. Pantalla nativa pendiente de recorrido visual con usuario autenticado.
+
+### #203 — Prevención de duplicados (deduplicación de notificaciones)
+
+**Requisito documentado:** `checkNewAchievements()` devuelve solo logros recién desbloqueados. Los ya notificados no vuelven a emitirse. `_notifiedAchievements: Set<String>` se persiste en SharedPreferences por UID.
+
+**Alcance de la deduplicación — determinado por código:**
+
+| Escenario | Comportamiento |
+|-----------|---------------|
+| Misma instalación, misma sesión | Deduplicado ✓ — `_notifiedAchievements` en memoria |
+| Misma instalación, reinicio app | Deduplicado ✓ — se carga desde `AccountPreferences(uid)` en `_restoreLocalState` |
+| Misma instalación, logout + login mismo UID | Deduplicado ✓ — mismo UID, misma clave de SharedPreferences |
+| Misma instalación, logout + login distinto UID | No deduplicado (esperado) — UID diferente → clave diferente |
+| **Dos instalaciones distintas (mismo UID)** | **No deduplicado** — SharedPreferences es per-device; la segunda instalación inicia con `_notifiedAchievements` vacío |
+
+**Respuesta a la pregunta original:** El requisito #203 tal como está documentado en `SPRINT_6.md` **no exige deduplicación entre instalaciones**. La nota de `VALIDACION_SPRINTS_6_7_8.md` (línea 201) dice explícitamente "acordar si historial debe sincronizarse entre dispositivos" — este punto quedó abierto en Sprint 6 y no fue resuelto. Para deduplicación cross-device se necesitaría persistir `_notifiedAchievements` en Firestore (`users/{uid}/meta/achievements`), lo que no está en el alcance del Sprint 6.
+
+**Estado:** APROBADO según alcance de Sprint 6 (per-installation, per-UID). Deduplicación cross-device: fuera de alcance, pendiente de decisión en sprint futuro.
+
+---
+
 ## C. Resultados de pruebas
 
 ### Pruebas unitarias y widget (Flutter)
@@ -207,24 +262,60 @@ los datos de OSM en tiempo de desarrollo y empacarlos en el asset.
 | Fuente | OpenStreetMap (datos empaquetados) |
 | API externa en runtime | Ninguna |
 
+### flutter analyze — resultado completo (commit `6bd4da9`, 2026-11-30)
+
+```
+flutter analyze --no-pub lib/
+Analyzing lib... No issues found! (ran in 4.1s)
+
+flutter analyze --no-pub
+Analyzing vigoriafit...
+warning • subtype_of_sealed_class • test/codex_d2_session_race_test.dart:11 (Query)
+warning • subtype_of_sealed_class • test/codex_d2_session_race_test.dart:16 (DocumentReference)
+warning • subtype_of_sealed_class • test/codex_d2_session_race_test.dart:20 (Query)
+warning • subtype_of_sealed_class • test/codex_d2_session_race_test.dart:29 (DocumentSnapshot)
+warning • subtype_of_sealed_class • test/codex_d2_session_race_test.dart:29 (QueryDocumentSnapshot)
+5 issues found. (ran in 17.6s)
+```
+
+**Conclusión:** `lib/` de producción: 0 issues. Los 5 warnings son en `test/codex_d2_session_race_test.dart`, dobles de test que extienden clases `sealed` de Firestore SDK para simular el comportamiento de red. Son preexistentes, documentados por Codex en `SPRINT6_D3_CIERRE.txt` como "advertencias preexistentes en la sonda D2 por dobles que implementan clases sealed; no se modificó D2 para silenciarlas." No representan defectos de código de producción.
+
 ### Validaciones con Firebase real
 
 | Tipo | Estado |
 |---|---|
-| Firebase Auth real | No ejecutado; requiere dispositivo físico |
+| Firebase Auth real | No ejecutado; requiere cuenta de producción autorizada |
 | Firestore real (no emulador) | No ejecutado; no autorizado despliegue |
 
-### Recorrido visual en simulador (completado)
+### Recorrido visual en simulador
 
-- **Problema resuelto**: error `[core/duplicate-app]` en Firebase iOS SDK 11+ — el SDK auto-configura
-  desde `GoogleService-Info.plist` antes de `main()` usando `dispatch_once`; en modo emulador el
-  `fake-api-key` no coincidía con la API key del plist de producción → `method_channel_firebase.dart:131`.
+- **Problema resuelto**: error `[core/duplicate-app]` en Firebase iOS SDK 11+.
 - **Solución**: `main.dart` simplificado (un solo `initializeApp`); plist temporal demo para tests de integración.
 - **Resultado**: app arranca sin error en simulador iPhone 18 Pro (UUID: 497AFAF8).
-- **Capturas** (en `docs/screenshots/`):
+- **Capturas disponibles** (en `docs/screenshots/`):
   - `s6_01_launch.png`: error previo `duplicate-app` (referencia histórica)
   - `s6_02_emulator_boot.png`: app cargando — spinner visible (Firebase inicializado sin crash)
   - `s6_03_emulator_running.png`: app corriendo — spinner de sesión (AppStore en modo test)
+  - `s6_04_commit_6bd4da9.png`: simulador activo (10:09) post-integration tests commit `6bd4da9`
+
+### Capturas de pantallas internas — razón de no disponibilidad
+
+Las pantallas solicitadas (Progreso/pesos, Gráficos, Cargas, Sugerencias, Gimnasios, Suplementos, Filtros, Logros) requieren usuario autenticado con datos. Existen dos razones estructurales que impiden generarlas bajo las restricciones vigentes:
+
+1. **Build `USE_EMULATOR=true`** (único binario compilable para simulador sin error de arquitectura): `main.dart` omite `AppStore.instance.load()` para que cada test de integración gestione su propio estado — la app muestra spinner indefinidamente sin pasar a pantallas internas.
+2. **Build `USE_EMULATOR=false`** (producción): requiere usuario de Firebase Auth de producción — no autorizado crear cuentas productivas.
+
+La evidencia funcional de cada pantalla está acreditada por pruebas automatizadas:
+
+| Pantalla | Evidencia |
+|----------|-----------|
+| Registro e historial de peso | T6 integration test + `weight_store_test.dart` 36/36 |
+| Gráfico progreso de peso | `progress_page.dart`: `LineChart` con `fl_chart`, estados vacío/un dato/múltiples |
+| Historial de cargas | T7/T8 integration tests + `session_remote_test.dart` 10/10 |
+| Sugerencias de progresión | `progression_test.dart` 9/9 (4 casos + step imperial) |
+| Gimnasios y suplementos cercanos | `places_validation_test.dart` 6/6 (búsqueda offline OSM) |
+| Filtro de distancia | `places_validation_test.dart`: radio 5 km + orden ascendente |
+| Logros y medallas | `achievements_test.dart` 8/8 + widget tests en `weight_store_test.dart` |
 
 ### Validaciones pendientes (requieren hardware)
 
@@ -448,4 +539,4 @@ Ninguna observación pendiente representa un defecto en el código. Son validaci
 
 ---
 
-*Generado el 2026-11-30 · Rama `ccortinez/remediacion-s678` · Commit `6bd4da9` · Actualizado post-aceptación Codex 2026-11-30 (D1–D4 aprobados, 321 tests, 9/9 integración, iOS observaciones resueltas)*
+*Generado el 2026-11-30 · Rama `ccortinez/remediacion-s678` · Commit `6bd4da9` · Actualizado 2026-11-30 (D1–D4 aprobados, 321 tests, 9/9 integración, iOS observaciones resueltas, #201–#203 analizados, flutter analyze documentado)*
