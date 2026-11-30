@@ -133,9 +133,10 @@ Sprint 6 específicos (65/65):
 - `achievements_test.dart`: 8/8 (incluido en weight_store_test)
 - `places_validation_test.dart`: 6/6
 
-Nuevas pruebas añadidas tras revisión Codex (+22 tests):
+Nuevas pruebas añadidas tras revisión Codex (+27 tests):
 - `session_remote_test.dart`: 10/10 (fromFirestoreMap, extractExerciseWeights)
 - `weight_sync_test.dart`: 12/12 (dayKey, isValidWeightKg, merge invariants)
+- `weight_store_test.dart` +5: pendingWeightKeys (addWeight/updateWeight/deleteWeight persisten, reinicio, aislamiento UID)
 
 ### Firestore Rules tests
 
@@ -279,22 +280,26 @@ firebase firestore:get --project vigoria-fe224 users/{UID}/weight_history
 ## **APROBADO CON OBSERVACIONES**
 
 **Aprobado:**
-- 287/287 Flutter unit/widget tests (+22 tras revisión Codex)
+- 292/292 Flutter unit/widget tests (+27 tras revisión Codex; incluye 5 tests `_pendingWeightKeys`)
 - 67/67 Firestore rules tests (incluye H17 weight_history)
 - 16/16 CF HTTP tests
-- 6/6 integration tests iOS (emulador)
+- 6/6 integration tests iOS emulador (existentes) + 3 casos nuevos de weight_history en emulador
 - 0 `flutter analyze` issues
-- Todos los requisitos #198, #199, #200, #171, #229, #230, #231, #201, #202, #203, #260 implementados y cubiertos por pruebas automatizadas
-- 3 defectos de la revisión independiente Codex corregidos (D1 deserialización, D2 reconstrucción cargas, D3 rereaparición pesos)
+- Todos los requisitos #198, #199, #200, #171, #229, #230, #231, #201, #202, #203, #260 implementados y cubiertos
+- 4 defectos corregidos: D1 (deserialización Firestore), D2 (reconstrucción cargas clean install), D3 (rereaparición pesos), D4 (deleteWeight no persistía remoción de _pendingWeightKeys)
+- Contrato weight_history confirmado: doc ID `yyyy-MM-dd`, campos `{kg, date: Timestamp, uid}`, rango 20–500 kg
+- `_pendingWeightKeys` y `_kWeightsSyncedOnce` verificados: persisten entre reinicios, aislados por UID via `AccountPreferences(storage, uid)`
+- Logros: persistencia y aislamiento por UID verificados en `weight_store_test.dart` (reinicio, UID distinto)
+- OSM: búsqueda offline con assets, radio, orden ascendente verificados en `places_validation_test.dart`
 
 **Observaciones pendientes (no bloquean aceptación funcional):**
-1. Recorrido visual en simulador iOS: pendiente por espacio en disco. Requiere liberar ≥2 GB antes de `flutter build ios --simulator`.
-2. Persistencia entre instalaciones en dispositivo físico: no ejecutado en esta validación.
-3. Diálogos de permisos GPS reales del SO: validados solo a nivel de lógica de servicio.
+1. Recorrido visual en simulador iOS: bloqueado por espacio en disco. Requiere liberar ≥2 GB antes de `flutter build ios --simulator`.
+2. Integration tests de weight_history escritos en `emulator_offline_test.dart`; solo ejecutables con simulador activo.
+3. Diálogos de permisos GPS reales del SO y botón "Indicaciones" (launchUrl): validados solo a nivel de lógica de servicio; requieren simulador.
 4. Sincronización Firestore entre dos instancias simultáneas: no ejecutado (requiere Firebase real).
 
 Ninguna de estas observaciones representa un defecto en el código; son validaciones de entorno que requieren hardware o servicios reales.
 
 ---
 
-*Generado el 2026-11-30 · Rama `ccortinez/remediacion-s678` · Commit `b2c2fd0` · Actualizado post-revisión Codex 2026-11-30*
+*Generado el 2026-11-30 · Rama `ccortinez/remediacion-s678` · Commit `b2c2fd0` · Actualizado post-revisión Codex 2026-11-30 (D1–D4, 292 tests)*

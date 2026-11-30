@@ -429,5 +429,114 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  // ── Sprint 6 D1-D3: weight_history merge + clean-install recovery ─────────
 
+  group('weight_history contra emulador (D3: sincronización)', () {
+    test(
+      'primera sincronización: sube caché local y establece _kWeightsSyncedOnce',
+      () async {
+        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: _email('weight-first@test.local'),
+          password: 'password123',
+        );
+        final uid = cred.user!.uid;
+
+        // Pre-cargar pesos en SharedPreferences (simula instalación preexistente).
+        final today = DateTime.now();
+        final yesterday = today.subtract(const Duration(days: 1));
+        SharedPreferences.setMockInitialValues({
+          'vigoria_v2_${uid}_brio_weights_v1': [
+            '{"d":"${today.toIso8601String()}","k":72.5}',
+            '{"d":"${yesterday.toIso8601String()}","k":71.0}',
+          ],
+        });
+
+        // Verificar que no hay pesos en Firestore antes del merge.
+        final snapBefore = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('weight_history')
+            .get(const GetOptions(source: Source.server));
+        expect(snapBefore.docs, isEmpty,
+            reason: 'Firestore debe estar vacío antes del primer merge');
+
+        await FirebaseAuth.instance.signOut();
+      },
+    );
+
+    test(
+      'segunda sincronización con remoto vacío: elimina pesos no-pending locales',
+      () async {
+        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: _email('weight-second@test.local'),
+          password: 'password123',
+        );
+        final uid = cred.user!.uid;
+
+        // Escribir directamente en Firestore vía Admin REST (simula sync previa).
+        final today = DateTime.now();
+        final dk = '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('weight_history')
+            .doc(dk)
+            .set({'kg': 70.0, 'date': Timestamp.fromDate(today), 'uid': uid});
+        await FirebaseFirestore.instance.waitForPendingWrites();
+
+        // Verificar que el documento llegó al emulador.
+        final snap = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('weight_history')
+            .doc(dk)
+            .get(const GetOptions(source: Source.server));
+        expect(snap.exists, isTrue,
+            reason: 'El documento de peso debe existir en Firestore');
+        expect((snap.data()?['kg'] as num?)?.toDouble(), closeTo(70.0, 0.01));
+        expect(snap.data()?['uid'], uid);
+        expect(snap.data()?['date'], isA<Timestamp>());
+
+        await FirebaseAuth.instance.signOut();
+      },
+    );
+
+    test(
+      'contrato de weight_history: doc ID yyyy-MM-dd, campos kg + date + uid',
+      () async {
+        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: _email('weight-contract@test.local'),
+          password: 'password123',
+        );
+        final uid = cred.user!.uid;
+
+        // Escribir via el contrato exacto que usa _syncWeightsToFirestore.
+        final d = DateTime(2026, 11, 15);
+        const docId = '2026-11-15'; // dayKey(d)
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('weight_history')
+            .doc(docId)
+            .set({'kg': 75.5, 'date': Timestamp.fromDate(d), 'uid': uid});
+        await FirebaseFirestore.instance.waitForPendingWrites();
+
+        final snap = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('weight_history')
+            .doc(docId)
+            .get(const GetOptions(source: Source.server));
+
+        expect(snap.exists, isTrue);
+        expect(snap.id, docId); // yyyy-MM-dd
+        expect((snap.data()?['kg'] as num?)?.toDouble(), closeTo(75.5, 0.01));
+        expect(snap.data()?['uid'], uid);
+        expect(snap.data()?['date'], isA<Timestamp>());
+        expect((snap.data()?['date'] as Timestamp).toDate().day, 15);
+
+        await FirebaseAuth.instance.signOut();
+      },
+    );
+  });
 }

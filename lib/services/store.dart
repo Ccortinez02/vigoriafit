@@ -1305,18 +1305,20 @@ class AppStore extends ChangeNotifier {
     final index = _weights.indexWhere((w) => dayKey(w.date) == dayKeyStr);
     if (index < 0) return;
     _weights.removeAt(index);
-    // Ya no es una escritura pendiente.
+    // Ya no es una escritura pendiente: persistir inmediatamente.
     _pendingWeightKeys.remove(dayKeyStr);
     // Registrar como eliminado antes de cualquier operación asíncrona.
     // El merge posterior omitirá esta clave incluso si Firestore aún la tiene.
     _deletedWeightKeys.add(dayKeyStr);
     // Sin mediciones se conserva el último peso conocido del perfil.
     await _persistWeightChange(_weights.isEmpty ? null : _weights.last.kg);
-    // Persistir las claves eliminadas localmente.
+    // Persistir las claves eliminadas y la lista de pendientes actualizada.
     final cache = _accountPrefs;
     if (cache != null) {
       await cache.setStringList(
           _kDeletedWeightKeys, _deletedWeightKeys.toList());
+      await cache.setStringList(
+          _kPendingWeightKeys, _pendingWeightKeys.toList());
     }
     // Remove from Firestore: al confirmar, limpiar el tombstone local.
     final uid = _account?.uid;

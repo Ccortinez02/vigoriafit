@@ -294,4 +294,127 @@ void main() {
       expect(store.weights.isEmpty, true);
     });
   });
+
+  // ── _pendingWeightKeys — persistencia y aislamiento por UID ───────────────
+
+  group('_pendingWeightKeys', () {
+    test('addWeight marca la clave como pendiente en SharedPreferences', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = _FakeAuth();
+      final store = AppStore(
+          auth: auth,
+          profiles: _FakeProfileRepo(),
+          clearReminders: () async {});
+      await store.load();
+
+      await store.addWeight(72.0);
+      final dk = dayKey(DateTime.now());
+
+      // La clave pendiente debe estar guardada en SharedPreferences.
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getStringList('vigoria_v2_test-uid_brio_pending_weight_keys_v1');
+      expect(raw, isNotNull);
+      expect(raw, contains(dk));
+      store.dispose();
+    });
+
+    test('updateWeight también marca la clave como pendiente', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = _FakeAuth();
+      final store = AppStore(
+          auth: auth,
+          profiles: _FakeProfileRepo(),
+          clearReminders: () async {});
+      await store.load();
+
+      await store.addWeight(70.0);
+      final dk = dayKey(DateTime.now());
+      await store.updateWeight(dk, 73.0);
+
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getStringList('vigoria_v2_test-uid_brio_pending_weight_keys_v1');
+      expect(raw, isNotNull);
+      expect(raw, contains(dk));
+      store.dispose();
+    });
+
+    test('deleteWeight elimina la clave de pending', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = _FakeAuth();
+      final store = AppStore(
+          auth: auth,
+          profiles: _FakeProfileRepo(),
+          clearReminders: () async {});
+      await store.load();
+
+      await store.addWeight(70.0);
+      final dk = dayKey(DateTime.now());
+      await store.deleteWeight(dk);
+
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getStringList('vigoria_v2_test-uid_brio_pending_weight_keys_v1');
+      // Puede ser null o lista vacía; en ningún caso debe contener dk.
+      expect(raw ?? [], isNot(contains(dk)));
+      store.dispose();
+    });
+
+    test('_pendingWeightKeys persiste entre reinicios del AppStore', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = _FakeAuth();
+
+      // Primera instancia: añade peso → queda en pending.
+      final store1 = AppStore(
+          auth: auth,
+          profiles: _FakeProfileRepo(),
+          clearReminders: () async {});
+      await store1.load();
+      await store1.addWeight(74.0);
+      final dk = dayKey(DateTime.now());
+      store1.dispose();
+
+      // Segunda instancia con mismo UID y mismas SharedPreferences.
+      final store2 = AppStore(
+          auth: auth,
+          profiles: _FakeProfileRepo(),
+          clearReminders: () async {});
+      await store2.load();
+
+      // El peso debe estar restaurado.
+      expect(store2.lastWeight, closeTo(74.0, 0.01));
+      // La clave pendiente también debe estar presente en SharedPreferences.
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getStringList('vigoria_v2_test-uid_brio_pending_weight_keys_v1');
+      expect(raw ?? [], contains(dk));
+      store2.dispose();
+    });
+
+    test('_pendingWeightKeys está aislado por UID: cambio de cuenta limpia pending', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = _FakeAuth();
+
+      // Usuario A añade peso.
+      final storeA = AppStore(
+          auth: auth,
+          profiles: _FakeProfileRepo(),
+          clearReminders: () async {});
+      await storeA.load();
+      await storeA.addWeight(75.0);
+      storeA.dispose();
+
+      // Switch a usuario B.
+      auth.user = const AccountIdentity('uid-b', 'b@test.local', 'B');
+      final storeB = AppStore(
+          auth: auth,
+          profiles: _FakeProfileRepo(),
+          clearReminders: () async {});
+      await storeB.load();
+
+      // B no tiene pesos ni pending keys de A.
+      expect(storeB.weights, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      final rawB = prefs.getStringList('vigoria_v2_uid-b_brio_pending_weight_keys_v1');
+      expect(rawB ?? [], isEmpty);
+      storeB.dispose();
+    });
+  });
 }
