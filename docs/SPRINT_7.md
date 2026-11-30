@@ -14,7 +14,7 @@
 |---|---|---|
 | – | Migración a Firebase AI Logic (`firebase_ai: ^2.3.0`) | ✅ |
 | – | Eliminada API key del cliente (`kGeminiApiKey` removido) | ✅ |
-| – | Modelo actualizado a `gemini-3.8-flash` (estable, último Gemini 3.x Flash) | ✅ |
+| – | Modelo actualizado a `gemini-3.5-flash-lite` (estable, último Gemini 3.x Flash) | ✅ |
 | – | Adaptador de IA con interfaz `AiAdapter` | ✅ |
 | – | `GeminiAdapter`: cliente Firebase AI Logic, sin API key en binario | ✅ |
 | – | `MockAiAdapter`: respuestas predefinidas + inyección de errores | ✅ |
@@ -43,7 +43,7 @@
 ```
 lib/
   core/
-    secrets.dart           # kGeminiModel ('gemini-3.8-flash'); sin API key
+    secrets.dart           # kGeminiModel ('gemini-3.5-flash-lite'); sin API key
   services/
     ai_adapter.dart        # AiAdapter, GeminiAdapter (firebase_ai), MockAiAdapter
     coach_service.dart     # CoachService: historial, request IDs, contexto sin PII
@@ -58,7 +58,7 @@ docs/
 ```
 
 **SDK**: `firebase_ai: ^2.3.0` (Firebase AI Logic — Google AI backend)  
-**Modelo**: `gemini-3.8-flash` — estable, último Gemini 3.x Flash, soporta texto + visión + salida estructurada (responseSchema)  
+**Modelo**: `gemini-3.5-flash-lite` — estable, último Gemini 3.x Flash, soporta texto + visión + salida estructurada (responseSchema)  
 **Modelos retirados**: `gemini-1.5-flash` y `gemini-1.5-pro` (jul-2025), `gemini-2.0-flash` (jun-2026). Ver https://firebase.google.com/docs/ai-logic/models  
 **Sin API key en cliente**: la autenticación la gestiona Firebase Auth; no hay secretos en el binario  
 **Historial**: máximo 10 pares (20 mensajes) enviados al modelo; el más antiguo se descarta  
@@ -162,10 +162,10 @@ El plugin `image_picker` gestiona el permiso en runtime a partir de Android 13.
 ## I. Criterio de cierre
 
 **INTEGRACIÓN REAL NO VALIDADA** — pendiente de habilitar Firebase AI Logic en consola y ejecutar
-solicitudes contra el modelo `gemini-3.8-flash` con datos sintéticos. No declarar integración válida
+solicitudes contra el modelo `gemini-3.5-flash-lite` con datos sintéticos. No declarar integración válida
 hasta ejecutar correctamente:
 
-- [ ] Firebase AI Logic habilitado en Firebase Console → Google AI → `gemini-3.8-flash` (Paso H.1)
+- [ ] Firebase AI Logic habilitado en Firebase Console → Google AI → `gemini-3.5-flash-lite` (Paso H.1)
 - [ ] Consulta de texto al coach con perfil sintético → respuesta en español
 - [ ] Foto de alimento sintética → JSON con `items` validado por `_parseAnalysis`
 - [ ] Respuesta estructurada del análisis coincide con el `_foodResponseSchema` declarado

@@ -69,7 +69,8 @@ Estado: **V** = Verificado con adaptador mock · **P** = Verificado parcialmente
 | S7-E10 | Doble toque/reintento/fallo parcial | IDs estables, guard en `_save` | **P** | Guard inicial presente; controles de edición siguen activos durante guardado |
 | S7-E11 | Persistencia y aislamiento | `FoodService` por UID + reglas owner | **P** | Local verificado; sin scanner durante cambio A→B |
 
-**Resumen:** 7 V · 8 P · 4 B · 2 F
+**Resumen (actualizado 2026-11-30):** 11 V · 6 P · 4 B · 0 F  
+*(inicial: 7 V · 8 P · 4 B · 2 F — ver `docs/SPRINT_7_CIERRE_LOCAL.md` para detalle de correcciones)*
 
 ---
 
