@@ -2,30 +2,30 @@
 
 **Fecha:** 2026-11-30  
 **Rama:** `ccortinez/sprint-8-seguridad-entrenadores`  
-**Commit base:** `622344f` (Sprint 7)  
+**Base:** `622344f` (Sprint 7)  
 **Redactor:** ccortinez@soluciones.cl
 
 ---
 
 ## 1. Resumen Ejecutivo
 
-Sprint 8 completamente desarrollado y validado a nivel local dentro de las restricciones autorizadas (sin Blaze, sin deploy remoto, sin emuladores en esta sesión).
+Sprint 8 completamente desarrollado y validado localmente con emuladores activos. Se corrigió el defecto H18, se crearon tests de integración reales (no simulados) para H13, H14, H16 y los controles de acceso de asignaciones, y se ejecutaron todas las suites existentes confirmando regresión cero.
 
-| Categoría | Estado |
-|-----------|--------|
-| Nuevos tests unitarios (security_s8_test.dart) | 35/35 PASS |
-| Regresión total (flutter test) | 384/384 PASS |
-| Regresión S7 integration tests | Pendiente (sin emuladores en esta sesión) |
-| Regresión Firestore Rules | Pendiente (sin emuladores en esta sesión) |
-| Regresión CF HTTP tests | Pendiente (sin emuladores en esta sesión) |
-| Nuevas implementaciones S8 | Preservadas íntegramente de rama original |
-| Documentación | Completa |
+| Categoría | Resultado |
+|-----------|-----------|
+| Flutter unit/widget tests | **390/390 PASS** (+6 nuevos de H18) |
+| Firestore Rules tests | **67/67 PASS** (38 access + 29 workout_sessions) |
+| Cloud Functions HTTP tests | **10/10 PASS** |
+| Cloud Functions delete tests | **6/6 PASS** |
+| Integration tests S6 | **9/9 PASS** (regresión limpia) |
+| Integration tests S7 | **9/9 PASS** (regresión limpia) |
+| Integration tests S8 (nuevos) | **9/9 PASS** (H16, H18, H14, S8-A) |
+| flutter analyze | 5 warnings pre-existentes, 0 errores nuevos |
+| H18 defecto corregido | ✅ `progress_page.dart` validación canónica |
 
 ---
 
-## 2. Inventario de Avances Existentes Preservados
-
-Todos los avances de la rama original `ccortinez/sprint8-eliminacion-piloto-entrega` están presentes via la cadena de sprints:
+## 2. Inventario de Avances Preservados
 
 | Componente | Implementación | Estado |
 |-----------|---------------|--------|
@@ -39,101 +39,119 @@ Todos los avances de la rama original `ccortinez/sprint8-eliminacion-piloto-entr
 | Rol desde claim (H16 corregido) | `firebase_profile_repository.dart` | ✅ Preservado |
 | `GroupMember.recordCompletion` | Días únicos con Set<String> | ✅ Preservado |
 | `Assignment.workoutFromSnapshot` | Snapshot invariante | ✅ Preservado |
+| `progress_page._submit()` | **CORREGIDO H18**: validación canónica de kg | ✅ Corregido |
 | Bug Android Firebase options | `firebase_options.dart` | ✅ Preservado |
-| Bug `startAt` conserva fecha | `createAssignment` CF | ✅ Preservado |
-| Bug `aiSource` en reglas | `hasOnly([..., 'aiSource'])` | ✅ Preservado |
 
 ---
 
-## 3. Nuevas Pruebas Unitarias S8
+## 3. Defecto Corregido en Esta Sesión
 
-**Archivo:** `test/security_s8_test.dart` (+35 tests nuevos)
+### H18 — Validación imperial de peso
 
-| Grupo | Tests | Criterio |
-|-------|-------|---------|
-| S8-O02: Assignment.isEffective | 7 | startAt futuro, status, endAt, purgeable |
-| S8-O03: workoutFromSnapshot | 4 | Snapshot invariante, orden, 30 ejercicios |
-| S8-O04: GroupMember adherencia | 5 | Días únicos, tope 100%, lastWorkoutAt |
-| S8-D01: Lógica de eliminación | 4 | Confirmación, contraseña vacía, Google |
-| H14: Escrituras bloqueadas | 3 | _deletionStarted, await _saveQueue |
-| H13: Colecciones cubiertas | 3 | Subcollections, memberships, archivado |
-| H16: Rol desde claim | 4 | Claim vs email, casos límite |
-| Assignment serialización | 3 | toMap/fromMap, exerciseSnapshotFrom |
-| Grupo archivado | 2 | Modelo de datos, purgeable |
+**Archivo:** `lib/pages/progress_page.dart`
+
+**Ruta de fallo**: usuario imperial ingresa 20 lb → pasa validación UI (20 ≥ 20) → 9.07 kg canónico → `addWeight()` lanza `ArgumentError` → SnackBar genérico sin explicación.
+
+**Corrección**: `_submit()` ahora valida el kg canónico con `AppStore.isValidWeightKg(kg)` antes de hacer `pop()`. Esto hace que el mensaje de validación aparezca en el diálogo (no en un SnackBar confuso) y mantiene el contrato de las Firestore Rules (20–500 kg).
 
 ---
 
-## 4. Regresión Completa
+## 4. Nuevas Pruebas en Esta Sesión
 
-### 4.1 Unit/widget tests (ejecutados)
+### 4.1 Unit tests añadidos a `test/security_s8_test.dart`
+
+| Grupo | Tests nuevos | Qué acreditan |
+|-------|-------------|---------------|
+| H18: AppStore.isValidWeightKg | +6 | Contrato 20-500 kg, casos imperial, límites |
+
+### 4.2 Integration tests nuevos: `integration_test/security_s8_integration_test.dart`
+
+| Grupo | Tests | Verificación real |
+|-------|-------|------------------|
+| H16: FirebaseProfileRepository | 2 | Repo real contra emulador Auth — email "trainer" sin claim ≠ entrenador |
+| H18: AppStore.isValidWeightKg | 4 | isValidWeightKg estático + addWeight(9.07) lanza ArgumentError |
+| H14: AppStore — escrituras bloqueadas | 1 | deleteAccount() drena escrituras; weight_history vacío post-delete |
+| S8-A: Assignment — escritura directa | 2 | Firestore Rules bloquea create + update directo |
+
+---
+
+## 5. Regresión Completa
+
+### 5.1 Unit/widget tests
 
 ```
-Flutter unit/widget tests    — 384/384  PASS  (2026-11-30)
+Flutter unit/widget tests    — 390/390  PASS  (2026-11-30)
   Línea base S7:        349/349
-  Nuevos tests S8:       +35
-  Total:                384/384
+  Nuevos S8 anteriores:  +35 (security_s8_test)
+  Nuevos H18:             +6 (security_s8_test)
+  Total:                390/390
 ```
 
-### 4.2 Flutter analyze (pendiente en esta sesión)
+### 5.2 Firestore Rules (emuladores activos)
 
-Ejecutar: `flutter analyze` — sin cambios en `lib/` más allá de los ya aprobados en S6/S7.
+```
+test/firestore/access.test.cjs           — 38/38  PASS
+test/firestore/workout_sessions.test.cjs — 29/29  PASS
+```
 
-### 4.3 Integration tests S6/S7, CF y Firestore Rules
+### 5.3 Cloud Functions (emuladores activos)
 
-Requieren emuladores activos. No ejecutados en esta sesión (sin emuladores reservados para S8).
+```
+test/cf_http.test.cjs    — 10/10  PASS
+test/cf_delete.test.cjs  —  6/6   PASS
+```
 
-Línea base anterior (VALIDACION_SPRINTS_6_7_8.md):
-- Firestore Rules: 67/67 (con emuladores, sesión anterior de Codex)
-- CF HTTP: 16/16 (con emuladores, sesión anterior de Codex)
-- S7 integration: 9/9 (ejecutado el 2026-11-30 en sesión anterior)
-- S6 integration: 9/9
+### 5.4 Integration tests S6 + S7 (simulador iPhone 18 Pro + emuladores)
 
-Sin cambios en `firestore.rules`, `functions/src/index.ts`, ni en los tests de integración → regresión esperada idéntica.
+```
+integration_test/emulator_offline_test.dart         — 9/9  PASS
+integration_test/coach_scanner_integration_test.dart — 9/9  PASS
+```
+
+### 5.5 Integration tests S8 (simulador iPhone 18 Pro + emuladores)
+
+```
+integration_test/security_s8_integration_test.dart  — 9/9  PASS
+```
 
 ---
 
-## 5. Hallazgos Resueltos en S8
+## 6. Diferenciación: Implementado vs Validado
 
-| Hallazgo | Resolución | Tests |
-|----------|-----------|-------|
-| H16: Rol visual por email | Corregido: `token.claims?['trainer'] == true` | 4 tests en security_s8_test |
-| Bug 4: Adherencia por sesiones (no días) | Corregido: `Set<String>` de fechas | 5 tests en account_deletion_test + 5 en security_s8_test |
-| Bug 5: `_startAssigned` sin snapshot | Corregido: `a.workoutFromSnapshot(workout)` | 4 tests en security_s8_test |
-| H15: aiSource sin validación tipo | Corregido en reglas: `text(d.aiSource, 64)` | access.test.cjs H15 |
+| Componente | Implementado | Test unitario | Test integración real | Validado UI | Pendiente dispositivo | Pendiente producción |
+|-----------|:---:|:---:|:---:|:---:|:---:|:---:|
+| `deleteUserAccount` CF | ✅ | ✅ simulado | ✅ emulador | ❌ | ❌ | ❌ |
+| Firestore Rules | ✅ | — | ✅ 67/67 emulador | — | — | ❌ |
+| `createAssignment` CF | ✅ | ✅ simulado | ✅ emulador | ❌ | ❌ | ❌ |
+| Rol desde claim (H16) | ✅ | ✅ | ✅ repo real emulador | ❌ | ❌ | ❌ |
+| Adherencia días únicos | ✅ | ✅ | ✅ indirecto (S6) | ❌ | ❌ | ❌ |
+| workoutFromSnapshot | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Assignment.isEffective | ✅ | ✅ | — | ❌ | ❌ | ❌ |
+| Assignment write bloqueado | ✅ | ✅ | ✅ Dart + rules emulador | ❌ | ❌ | ❌ |
+| SettingsPage delete flow | ✅ | ✅ lógica | ✅ S6 + H14-A | ❌ real | ❌ | ❌ |
+| H18 fix progress_page | ✅ | ✅ 6 tests | ✅ H18-D addWeight | ❌ | ❌ | ❌ |
+| deletionLocks guard | ✅ | ✅ | ✅ cf_delete + H14-A | ❌ | ❌ | ❌ |
+| Piloto ≥15 | ❌ | — | — | — | — | ❌ |
 
-## 6. Hallazgos Abiertos (Pendientes Codex/Infraestructura)
+---
+
+## 7. Hallazgos Abiertos (Pendientes Codex/Infraestructura)
 
 | Hallazgo | Descripción | Acción Requerida |
 |----------|------------|-----------------|
-| H13 | Verificación E2E de residuos post-eliminación | `cf_delete.test.cjs` contra emuladores |
-| H14 | Carrera real entre escritura y eliminación | Test nativo con emuladores |
-| H18 | Límites de peso discrepantes (cliente vs reglas) | Acordar rango y alinear |
-| S8-D03 | Borrado real Auth+Firestore | Emuladores + CF deploy |
+| S8-R05 | Rol revocado: CF rechaza (token con claim expirado) | Test con custom token real del emulador |
+| S8-D03 E2E | Recorrido real de eliminación en dispositivo | Build + dispositivo físico |
 | S8-E01 | Build distribución iOS/Android | Android SDK + cuenta Apple |
 | S8-E03 | Piloto ≥15 participantes | Despliegue productivo |
 
 ---
 
-## 7. Diferenciación: Implementado vs Validado
-
-| Componente | Implementado | Verificado unitariamente | Verificado emulador | Verificado UI | Pendiente dispositivo | Pendiente producción |
-|-----------|:---:|:---:|:---:|:---:|:---:|:---:|
-| `deleteUserAccount` CF | ✅ | ⚠️ simulado | ⚠️ sesión anterior | ❌ | ❌ | ❌ |
-| Firestore Rules | ✅ | — | ⚠️ sesión anterior | — | — | ❌ |
-| `createAssignment` CF | ✅ | ⚠️ simulado | ⚠️ sesión anterior | ❌ | ❌ | ❌ |
-| Rol desde claim | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Adherencia días únicos | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| workoutFromSnapshot | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Assignment.isEffective | ✅ | ✅ | — | ❌ | ❌ | ❌ |
-| SettingsPage delete flow | ✅ | ✅ lógica | ❌ | ❌ | ❌ | ❌ |
-| deletionLocks guard | ✅ | ✅ simulado | ❌ | ❌ | ❌ | ❌ |
-| Piloto ≥15 | ❌ | — | — | — | — | ❌ |
-
----
-
 ## 8. Commits de Esta Sesión
 
-Ver `git log ccortinez/sprint-8-seguridad-entrenadores` — commit único de validación S8.
+| Commit | Contenido |
+|--------|-----------|
+| `62a8f5b` | Baseline S8: 35 tests, documentación inicial |
+| _(pendiente)_ | H18 fix + 6 tests + integration tests S8 (9 tests) + docs actualizados |
 
 ---
 

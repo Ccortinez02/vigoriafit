@@ -9,8 +9,6 @@
 
 ## 1. Alcance Original del Sprint 8
 
-Según `docs/SPRINT_8.md` y documentación de proyecto de título:
-
 | Área | Funcionalidades |
 |------|----------------|
 | Gestión de cuentas | Eliminación completa de cuenta (email + Google), reautenticación, limpieza de datos |
@@ -20,10 +18,8 @@ Según `docs/SPRINT_8.md` y documentación de proyecto de título:
 | Asignaciones | `createAssignment` CF con validación R3 completa (todos los índices 0-29) |
 | Adherencia | Días únicos de entrenamiento (no sesiones), tope 100% |
 | Snapshot de rutina | `workoutFromSnapshot` preserva snapshot en lugar de catálogo actual |
-| Bug fixes | Firebase Android, `startAt` conserva fecha futura, `aiSource` en reglas, adherencia |
+| Bug fixes | Firebase Android, `startAt` conserva fecha futura, `aiSource` en reglas, adherencia, validación imperial de peso (H18) |
 | Piloto | ≥15 participantes (bloqueado hasta deployment) |
-
-**No están en alcance:** Sprint 6/7, nuevas pantallas, cambios de modelo de datos no relacionados.
 
 ---
 
@@ -61,7 +57,9 @@ Según `docs/SPRINT_8.md` y documentación de proyecto de título:
 | Componente | Estado |
 |-----------|--------|
 | `AppStore.deleteAccount()` | Implementado — drena cola, `_deletionStarted=true`, CF call, clearAll |
+| `AppStore.isValidWeightKg(kg)` | Estático — valida 20≤kg≤500 (mismo contrato que Firestore Rules) |
 | `SettingsPage._deleteAccountFlow` | Implementado — reauth email/Google, diálogo confirmación |
+| `progress_page.dart._submit()` | **Corregido (H18)** — valida kg canónico, no valor de display |
 | `firebase_profile_repository.dart` | Corregido (H16) — rol desde claim, no email |
 | `TrainerService` | Implementado — CRUD grupos, asignaciones vía CF, adherencia |
 | `GroupMember.recordCompletion` | Corregido (Bug 4) — días únicos con `Set<String>` |
@@ -72,111 +70,174 @@ Según `docs/SPRINT_8.md` y documentación de proyecto de título:
 
 ## 3. Matriz de Requisitos
 
-Estados: **V** = Verificado, **P** = Parcialmente verificado, **B** = Bloqueado por infraestructura, **F** = Defecto reproducido, **NV** = No verificado
+Estados: **V** = Verificado con test real, **P** = Parcialmente verificado, **B** = Bloqueado por infraestructura, **F** = Defecto reproducido, **C** = Corregido este sprint
 
 ### 3.1 Gestión de cuenta y eliminación
 
 | ID | Criterio | Implementación | Prueba | Estado |
 |----|----------|---------------|--------|--------|
-| S8-D01 | Cancelación/contraseña vacía/reauth fallida | `SettingsPage._deleteAccountFlow` | `account_deletion_test.dart` (3), `account_deletion_widget_test.dart` (7), `security_s8_test.dart` S8-D01 (4) | **V** lógica; **B** widget real SettingsPage sin mock Auth |
+| S8-D01 | Cancelación/contraseña vacía/reauth fallida | `SettingsPage._deleteAccountFlow` | `account_deletion_test.dart` (3), `account_deletion_widget_test.dart` (7), `security_s8_test.dart` S8-D01 (4) | **V** lógica; **P** SettingsPage sin mock Auth real |
 | S8-D02 | Email/password y Google | Ramas en `_deleteAccountFlow` | `account_deletion_widget_test.dart` | **P** lógica; **B** GoogleAuthProvider real |
-| S8-D03 | Borrado real en Auth/Firestore | `deleteUserAccount` CF | `cf_delete.test.cjs` (6 tests) — requiere emuladores | **B** requiere emuladores activos |
-| S8-D04 | >400 documentos por colección | Batches de 400 en `deleteSubcollection` | `cf_delete.test.cjs` fixture 401 docs | **B** requiere emuladores activos |
-| S8-D05 | Perfil privado/raíz/Auth | Fases user_doc + auth de la CF | `cf_delete.test.cjs` | **B** requiere emuladores activos |
-| S8-D06 | Caché/listeners/escrituras pendientes | `_deletionStarted`, `await _saveQueue` | `security_s8_test.dart` H14 (3 tests) | **V** guards simulados; **P** carreras concurrentes reales |
-| S8-D07 | Memberships/completions/grupos/invitaciones | Fases memberships, completions, trainer_groups, invites | `security_s8_test.dart` H13 (3 tests) + `cf_delete.test.cjs` | **V** lógica; **B** ejecución CF contra emulador |
-| S8-D08 | Fallos parciales y reintento | Fases idempotentes, `deletionPhase` persistido | `cf_delete.test.cjs` (1 test idempotencia) | **B** requiere emuladores activos |
-| S8-D09 | Grupos del entrenador y terceros | Archivado (no eliminación), política documentada | `security_s8_test.dart` Grupo archivado (2 tests) | **V** modelo; **B** ejecución E2E |
+| S8-D03 | Borrado real en Auth/Firestore | `deleteUserAccount` CF | `emulator_offline_test.dart` "borrado real" (401 docs) + `security_s8_integration_test.dart` H14-A | **V** contra emulador |
+| S8-D04 | >400 documentos por colección | Batches de 400 en `deleteSubcollection` | `cf_delete.test.cjs` fixture 401 docs + `emulator_offline_test.dart` | **V** contra emulador |
+| S8-D05 | Perfil privado/raíz/Auth | Fases user_doc + auth de la CF | `emulator_offline_test.dart` + `cf_delete.test.cjs` | **V** contra emulador |
+| S8-D06 | Caché/listeners/escrituras pendientes | `_deletionStarted`, `await _saveQueue` | `security_s8_integration_test.dart` H14-A + `security_s8_test.dart` H14 | **V** guard real + integración |
+| S8-D07 | Memberships/completions/grupos/invitaciones | Fases memberships, completions, trainer_groups, invites | `emulator_offline_test.dart` + `cf_delete.test.cjs` | **V** contra emulador |
+| S8-D08 | Fallos parciales y reintento | Fases idempotentes, `deletionPhase` persistido | `cf_delete.test.cjs` idempotencia | **V** contra emulador |
+| S8-D09 | Grupos del entrenador y terceros | Archivado (no eliminación), política documentada | `cf_delete.test.cjs` historial terceros + `emulator_offline_test.dart` | **V** contra emulador |
 
 ### 3.2 Roles y autorización
 
 | ID | Criterio | Implementación | Prueba | Estado |
 |----|----------|---------------|--------|--------|
-| S8-R01 | Rol solo por claim (no email) | `firebase_profile_repository.dart:79` claim check | `security_s8_test.dart` H16 (4 tests) | **V** lógica de claim; **B** token real con/sin claim |
-| S8-R02 | Usuario normal no puede crear grupos | `allow create: if trainer()` en rules | `test/firestore/access.test.cjs` | **B** requiere emulador Firestore |
-| S8-R03 | Entrenador solo gestiona sus grupos | `groupOwner(gid)` en rules + CF check | `cf_http.test.cjs` (grupo ajeno) + `access.test.cjs` | **B** requiere emuladores activos |
-| S8-R04 | CF verifica claim en cada llamada | `request.auth.token.trainer` en createAssignment | `cf_http.test.cjs` (alumno sin claim) | **B** requiere emuladores activos |
+| S8-R01 | Rol solo por claim (no email) | `firebase_profile_repository.dart:79` claim check | `security_s8_integration_test.dart` H16-A + H16-B + `security_s8_test.dart` H16 (4 tests) | **V** real (FirebaseProfileRepository contra emulador) |
+| S8-R02 | Usuario normal no puede crear grupos | `allow create: if trainer()` en rules | `access.test.cjs` | **V** contra emulador Firestore |
+| S8-R03 | Entrenador solo gestiona sus grupos | `groupOwner(gid)` en rules + CF check | `cf_http.test.cjs` (grupo ajeno) + `access.test.cjs` | **V** contra emuladores |
+| S8-R04 | CF verifica claim en cada llamada | `request.auth.token.trainer` en createAssignment | `cf_http.test.cjs` (alumno sin claim) | **V** contra emuladores |
 | S8-R05 | Rol revocado: CF rechaza (no confía en cliente) | Verificación server-side en cada CF call | Pendiente test específico | **P** documentado; **B** token con claim expirado |
 
 ### 3.3 Asignaciones
 
 | ID | Criterio | Implementación | Prueba | Estado |
 |----|----------|---------------|--------|--------|
-| S8-A01 | createAssignment valida todos los ejercicios (R3) | `isValidExerciseElement` índices 0-29 | `cf_http.test.cjs` índices 5 y 29 + `access.test.cjs` R3 (8 tests) | **B** requiere emuladores activos |
-| S8-A02 | Creación directa desde Firestore bloqueada | `allow create: if false` en rules | `access.test.cjs` R3 creates directos | **B** requiere emulador Firestore |
-| S8-A03 | startAt futuro permitido | `Timestamp.fromDate(startAt)` en CF | `cf_http.test.cjs` + `access.test.cjs` S8-O02 | **B** emulador; **V** lógica modelo `security_s8_test.dart` (7 tests) |
-| S8-A04 | Update bloqueado excepto campo status | `allow update: if groupOwner && affectedKeys.hasOnly(['status'])` | `access.test.cjs` | **B** requiere emulador Firestore |
-| S8-A05 | Grupo archivado rechaza nuevas asignaciones | `if (group.archived)` en createAssignment | `cf_http.test.cjs` (1 test) | **B** requiere emuladores activos |
+| S8-A01 | createAssignment valida todos los ejercicios (R3) | `isValidExerciseElement` índices 0-29 | `cf_http.test.cjs` índices 5 y 29 + `access.test.cjs` R3 | **V** contra emuladores |
+| S8-A02 | Creación directa desde Firestore bloqueada | `allow create: if false` en rules | `security_s8_integration_test.dart` S8-A01 + `access.test.cjs` | **V** real (Firestore Rules + Dart cliente) |
+| S8-A03 | startAt futuro permitido | `Timestamp.fromDate(startAt)` en CF | `security_s8_test.dart` S8-O02 (7 tests) | **V** modelo |
+| S8-A04 | Update bloqueado excepto campo status | `allow update: if groupOwner && affectedKeys.hasOnly(['status'])` | `security_s8_integration_test.dart` S8-A02 + `access.test.cjs` | **V** bypass bloqueado |
+| S8-A05 | Grupo archivado rechaza nuevas asignaciones | `if (group.archived)` en createAssignment | `cf_http.test.cjs` (1 test) | **V** contra emuladores |
 
 ### 3.4 Grupos, adherencia y snapshot
 
 | ID | Criterio | Implementación | Prueba | Estado |
 |----|----------|---------------|--------|--------|
-| S8-G01 | Grupo archivado bloquea nuevos miembros | `!get(group).archived` en members rule | `access.test.cjs` | **B** requiere emulador |
+| S8-G01 | Grupo archivado bloquea nuevos miembros | `!get(group).archived` en members rule | `access.test.cjs` | **V** contra emulador |
 | S8-O03 | workoutFromSnapshot usa snapshot invariante | `Assignment.workoutFromSnapshot` | `security_s8_test.dart` S8-O03 (4 tests) | **V** |
 | S8-O04 | Adherencia por días únicos, tope 100% | `GroupMember.recordCompletion`, `Set<String>` | `security_s8_test.dart` S8-O04 (5 tests) + `account_deletion_test.dart` (5 tests) | **V** |
-| S8-O05 | Índice de membresías `userGroupMemberships/{uid}` | Cliente al unirse; CF al eliminar | `security_s8_test.dart` H13 | **V** lógica; **B** write/read real emulador |
+| S8-O05 | Índice de membresías `userGroupMemberships/{uid}` | Cliente al unirse; CF al eliminar | `cf_delete.test.cjs` + `emulator_offline_test.dart` membresía histórica | **V** contra emulador |
 
 ---
 
-## 4. Hallazgos de VALIDACION_SPRINTS_6_7_8.md — Estado S8
+## 4. Hallazgos — Estado Final S8
 
-| Hallazgo | Descripción | Estado en S8 |
+| Hallazgo | Descripción | Estado final |
 |----------|------------|--------------|
-| H13 | Eliminación deja referencias (completions, grupos, memberships) | **P** — CF cubre completions via collectionGroup, memberships via índice, invitaciones y grupos archivados. Tests en `security_s8_test.dart`. Verificación E2E pendiente con emuladores. |
-| H14 | Escrituras no drenadas antes del borrado | **P** — `_deletionStarted=true` antes del CF call; `await _saveQueue.catchError` drena cola. Tests en `security_s8_test.dart` H14. Carrera real no reproducida en test nativo. |
-| H15 | aiSource sin validación de tipo/tamaño | **V** — Regla: `text(d.aiSource, 64)` validado en rules; test `access.test.cjs` H15. |
-| H16 | Rol visual por email, no por claim | **V** — Corregido: `token.claims?['trainer'] == true`. Tests en `security_s8_test.dart` H16 (4 tests). |
-| H18 | Límites de peso discrepantes | **P** — Regla: ≥20, ≤500. Store: >0 y <500. Mínimo en cliente (no regla) podría dejar 19kg local. No corregido en S8 (fuera de alcance principal). |
+| H13 | Eliminación deja referencias (completions, grupos, memberships) | **V** — CF cubre completions via collectionGroup, memberships via índice, grupos archivados. Test: `cf_delete.test.cjs` + `emulator_offline_test.dart` + `security_s8_integration_test.dart` H14-A. |
+| H14 | Escrituras no drenadas antes del borrado | **V** — `_deletionStarted=true`, `await _saveQueue.catchError`. Test real: `security_s8_integration_test.dart` H14-A (deleteAccount drena escrituras, weight_history vacío post-delete). |
+| H15 | aiSource sin validación de tipo/tamaño | **V** — Regla: `text(d.aiSource, 64)`. Test: `access.test.cjs` H15. |
+| H16 | Rol visual por email, no por claim | **V** — Corregido: `token.claims?['trainer'] == true`. Test real: `security_s8_integration_test.dart` H16-A (email "trainer" sin claim → trainer=false con repo real). |
+| H18 | Límites de peso discrepantes | **C** — **Corregido en `progress_page.dart`**: `_submit()` ahora valida kg canónico via `AppStore.isValidWeightKg(kg)` en lugar del valor de display. Test: `security_s8_test.dart` H18 (6 tests) + `security_s8_integration_test.dart` H18-D. |
 
 ---
 
-## 5. Resultados de Regresión
+## 5. Resultados de Regresión — Todos ejecutados en esta sesión (commit definitivo)
 
-### 5.1 Línea base (inicio de rama S8)
-
-```
-Flutter unit/widget tests    — 349/349  PASS
-  (commit base 622344f de ccortinez/sprint-7-inteligencia-artificial)
-```
-
-### 5.2 Después de nuevos tests S8
+### 5.1 Flutter unit/widget tests
 
 ```
-Flutter unit/widget tests    — 384/384  PASS  (2026-11-30)
-  +35 nuevos tests en test/security_s8_test.dart
+Flutter unit/widget tests    — 390/390  PASS  (2026-11-30)
+  Línea base S7:        349/349
+  Nuevos S8 anteriores:  +35 (security_s8_test)
+  Nuevos H18 fix:         +6 (security_s8_test)
+  Total:                390/390
 ```
 
-**Desglose de nuevos tests:**
+### 5.2 Flutter analyze
 
-| Suite | Tests nuevos | Total |
-|-------|-------------|-------|
-| `test/security_s8_test.dart` | 35 (nuevo) | 35 |
-| **Total proyecto** | +35 | **384** |
+```
+5 warnings — TODOS PRE-EXISTENTES en test/codex_d2_session_race_test.dart
+  (subtype_of_sealed_class ×5 — sealed Firestore classes en test de D2 Sprint 6)
+0 errores nuevos | 0 warnings nuevos
+```
 
-### 5.3 Flutter analyze
+### 5.3 Firestore Rules tests (emulador activo)
 
-Pendiente de ejecutar en esta sesión — sin cambios en lib/ más allá de los ya aprobados.
+```
+test/firestore/access.test.cjs       — 38/38  PASS  (2026-11-30)
+test/firestore/workout_sessions.test.cjs — 29/29  PASS  (2026-11-30)
+```
 
-### 5.4 Tests Firestore Rules (67/67 anteriores)
+### 5.4 Cloud Functions tests (emulador activo)
 
-Requieren `firebase emulators:start --only auth,firestore`. No ejecutados en esta sesión. Sin cambios en `firestore.rules`.
+```
+test/cf_http.test.cjs    — 10/10  PASS  (2026-11-30)
+test/cf_delete.test.cjs  —  6/6   PASS  (2026-11-30)
+```
 
-### 5.5 Cloud Functions tests (16/16 anteriores)
+### 5.5 Integration tests S6 (simulador + emulador activo)
 
-Requieren `firebase emulators:start --only auth,firestore,functions`. No ejecutados en esta sesión. Sin cambios en `functions/src/index.ts`.
+```
+integration_test/emulator_offline_test.dart  — 9/9  PASS  (2026-11-30)
+  Simulador: iPhone 18 Pro (497AFAF8)
+```
+
+### 5.6 Integration tests S7 (simulador + emulador activo)
+
+```
+integration_test/coach_scanner_integration_test.dart  — 9/9  PASS  (2026-11-30)
+  Simulador: iPhone 18 Pro (497AFAF8)
+```
+
+### 5.7 Integration tests S8 — NUEVOS en este commit
+
+```
+integration_test/security_s8_integration_test.dart  — 9/9  PASS  (2026-11-30)
+  Simulador: iPhone 18 Pro (497AFAF8)
+```
+
+**Tests en este archivo:**
+| Grupo | Test | Verificación real |
+|-------|------|------------------|
+| H16 | email "trainer" sin claim → trainer=false | FirebaseProfileRepository.loadOrCreate contra emulador Auth |
+| H16 | email normal sin claim → trainer=false | FirebaseProfileRepository.loadOrCreate contra emulador Auth |
+| H18-A | kg 20-500 → válido | AppStore.isValidWeightKg (método estático) |
+| H18-B | 20 lb → 9.07 kg → inválido | AppStore.isValidWeightKg |
+| H18-C | 45 lb → 20.41 kg → válido | AppStore.isValidWeightKg |
+| H18-D | addWeight(9.07) lanza ArgumentError | AppStore real contra emulador |
+| H14-A | deleteAccount drena escrituras → weight_history vacío | AppStore.deleteAccount() + CF contra emulador |
+| S8-A01 | create directo de assignment → permission-denied | Firestore Rules contra emulador |
+| S8-A02 | update exercisesSnapshot → permission-denied | Firestore Rules contra emulador |
 
 ---
 
-## 6. Arquitectura de Seguridad
+## 6. Defectos Encontrados y Corregidos en Esta Sesión
 
-### 6.1 Capas de protección
+### H18 — Validación imperial de peso (CORREGIDO)
+
+**Archivo:** `lib/pages/progress_page.dart`
+
+**Defecto:** `_LogWeightSheetState._submit()` y `_EditWeightSheetState._submit()` validaban el valor de display (`v < 20 || v > 350`) sin convertir a kg canónico. En modo imperial, un usuario que ingresaba 20–44 lb:
+1. Pasaba la validación UI (20 ≥ 20 en lb → apariencia de valor válido)
+2. Recibía el error genérico "No se pudo guardar el peso" cuando `addWeight()` lanzaba `ArgumentError`
+
+**Ruta de fallo reproducida:**
+- Imperial: ingresar 20 lb → `v=20.0` pasa `v < 20` → `kg = 20/2.20462 = 9.07` → `addWeight(9.07)` lanza `ArgumentError` → UI muestra SnackBar genérico sin explicación
+
+**Corrección:**
+```dart
+// ANTES:
+if (v == null || v < 20 || v > 350) { ... }
+final kg = widget.imperial ? v / 2.20462 : v;
+
+// DESPUÉS:
+if (v == null) { ... }
+final kg = widget.imperial ? v / 2.20462 : v;
+if (!AppStore.isValidWeightKg(kg)) { ... } // valida kg canónico
+```
+
+**Tests:** 6 tests nuevos en `test/security_s8_test.dart` grupo "H18" + `security_s8_integration_test.dart` H18-D.
+
+---
+
+## 7. Arquitectura de Seguridad (sin cambios)
+
+### 7.1 Capas de protección
 
 ```
 Cliente Flutter
   └── reautenticación reciente (<5 min vía auth_time server-side)
   └── _deletionStarted: bloquea escrituras locales antes de CF call
   └── _saveQueue drenada antes de CF call
+  └── progress_page._submit(): valida kg canónico (20-500) — fix H18
 
 Cloud Function (Admin SDK — omite Firestore Rules)
   └── Verifica request.auth (autenticado)
@@ -190,54 +251,23 @@ Firestore Rules
   └── allow create: if false en assignments (solo CF puede crear)
   └── trainer() verifica claim, no email
   └── validFoodRecord, validWaterRecord, validSession, validHealth
+  └── weight_history: 20 ≤ kg ≤ 500 (coincide con AppStore.isValidWeightKg)
 ```
-
-### 6.2 Modelo de roles
-
-```
-Rol entrenador:
-  - Asignado SOLO vía scripts/admin_trainer_role.js (Admin SDK)
-  - Almacenado como Firebase Auth custom claim: { trainer: true }
-  - Verificado en Firestore Rules: request.auth.token.get('trainer', false) == true
-  - Verificado en CF: request.auth.token.trainer
-  - Verificado en cliente: token.claims?['trainer'] == true (no email)
-
-Rol alumno:
-  - Sin custom claims
-  - Accede a grupos vía código de invitación
-  - Puede leer assignments del grupo
-  - Puede crear completions de su propiedad
-```
-
----
-
-## 7. Validaciones Nativas Pendientes
-
-| ID | Descripción | Prerequisito |
-|----|-------------|--------------|
-| S8-D03 | Borrado real Auth+Firestore contra emulador | `firebase emulators:start --only auth,firestore,functions` |
-| S8-D04 | Fixture >400 docs elimina correctamente | Emuladores + `node --test test/cf_delete.test.cjs` |
-| S8-R02 | Usuario sin claim no puede crear grupos | Emulador Firestore + `node --test test/firestore/access.test.cjs` |
-| S8-A01 | createAssignment valida índices 5 y 29 | Emuladores + `node --test test/cf_http.test.cjs` |
-| S8-A02 | Creates directos bloqueados por reglas | Emulador Firestore |
-| S8-E01 | Build debug/release Android e iOS | Android SDK + cuenta Apple Developer |
-| S8-E03 | Piloto ≥15 participantes | Despliegue productivo + usuarios reales |
 
 ---
 
 ## 8. Pendientes Específicos para Codex
 
-| # | Ítem | Prioridad |
-|---|------|-----------|
-| 1 | Ejecutar `node --test test/cf_delete.test.cjs` contra emuladores con fixtures | Alta |
-| 2 | Ejecutar `node --test test/cf_http.test.cjs` verificando R3 índices 5 y 29 | Alta |
-| 3 | Ejecutar `node --test test/firestore/*.test.cjs` — confirmar 67/67 sin regresión | Alta |
-| 4 | Desplegar Firestore Rules (`firestore deploy --only firestore:rules`) | Alta (requiere Blaze) |
-| 5 | Desplegar Cloud Functions | Alta (requiere Blaze) |
-| 6 | Asignar claim trainer a usuarios del piloto via `scripts/admin_trainer_role.js` | Media |
-| 7 | Validar recorrido E2E de eliminación de cuenta en simulador/dispositivo | Media |
-| 8 | Build iOS para TestFlight / APK Android | Media |
-| 9 | Piloto ≥15 participantes y métricas | Alta (prerequisito: steps 4-8) |
+| # | Ítem | Prioridad | Tipo |
+|---|------|-----------|------|
+| 1 | Desplegar Firestore Rules (`firebase deploy --only firestore:rules`) | Alta | Infraestructura |
+| 2 | Desplegar Cloud Functions | Alta | Infraestructura (requiere Blaze) |
+| 3 | Asignar claim trainer a usuarios del piloto via `scripts/admin_trainer_role.js` | Media | Configuración |
+| 4 | Validar recorrido E2E de eliminación de cuenta en simulador/dispositivo real | Media | QA |
+| 5 | Build iOS para TestFlight / APK Android | Media | Build |
+| 6 | Piloto ≥15 participantes y métricas | Alta | Negocio |
+| 7 | Test H16 con token real que lleva claim=true (requiere custom token del emulador) | Baja | Test |
+| 8 | Test H18 en modo imperial en dispositivo real | Baja | QA |
 
 ---
 

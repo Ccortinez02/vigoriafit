@@ -17,6 +17,7 @@ import 'package:vigoriafit/models/workout.dart';
 // TrackingType is defined in workout_session.dart (re-exported via workout.dart)
 import 'package:vigoriafit/models/workout_session.dart' show TrackingType;
 import 'package:vigoriafit/services/trainer_service.dart';
+import 'package:vigoriafit/services/store.dart';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -462,6 +463,45 @@ void main() {
       );
       expect(a.isPurgeable(), isFalse);
       expect(a.isEffective(), isTrue);
+    });
+  });
+
+  // ── H18: Validación canónica de peso (fix en progress_page) ──────────────
+
+  group('H18: AppStore.isValidWeightKg — contrato 20–500 kg (fix progress_page)', () {
+    test('kg en rango [20, 500] → válido', () {
+      expect(AppStore.isValidWeightKg(20.0), isTrue);
+      expect(AppStore.isValidWeightKg(70.0), isTrue);
+      expect(AppStore.isValidWeightKg(500.0), isTrue);
+    });
+
+    test('20 lb imperial → 9.07 kg → inválido (H18: bug anterior no detectado por UI)', () {
+      final kgFrom20Lbs = 20.0 / 2.20462;
+      expect(kgFrom20Lbs, lessThan(20.0));
+      expect(AppStore.isValidWeightKg(kgFrom20Lbs), isFalse,
+          reason: 'H18: 20 lb se convierte en ~9 kg que viola el mínimo de 20 kg');
+    });
+
+    test('44 lb imperial → 19.96 kg → inválido (límite superior del bug)', () {
+      final kgFrom44Lbs = 44.0 / 2.20462;
+      expect(kgFrom44Lbs, lessThan(20.0));
+      expect(AppStore.isValidWeightKg(kgFrom44Lbs), isFalse);
+    });
+
+    test('45 lb imperial → 20.41 kg → válido (primer valor imperial aceptable)', () {
+      final kgFrom45Lbs = 45.0 / 2.20462;
+      expect(kgFrom45Lbs, greaterThanOrEqualTo(20.0));
+      expect(AppStore.isValidWeightKg(kgFrom45Lbs), isTrue);
+    });
+
+    test('kg por encima de 500 → inválido', () {
+      expect(AppStore.isValidWeightKg(500.1), isFalse);
+      expect(AppStore.isValidWeightKg(1000.0), isFalse);
+    });
+
+    test('kg no finito → inválido', () {
+      expect(AppStore.isValidWeightKg(double.infinity), isFalse);
+      expect(AppStore.isValidWeightKg(double.nan), isFalse);
     });
   });
 }
