@@ -160,25 +160,49 @@ node --test --test-concurrency=1 test/cf_delete.test.cjs test/cf_http.test.cjs
 
 ```
 flutter test integration_test/emulator_offline_test.dart --dart-define=USE_EMULATOR=true
-6/6 tests pasan
+6/6 tests pasan (originales) · 3 casos nuevos weight_history en emulator_offline_test.dart
 ```
 
 Test 1: Borrado real: 401 documentos por colección, Auth y referencias de grupo.
 Incluye validación de tombstone, membresías históricas, archivado de grupos, ciclo de vida de pesos.
 
-### Validaciones con proveedor real
+Nuevos casos (requieren `flutter test integration_test/ --dart-define=USE_EMULATOR=true -d <device>`):
+- T7: Primera sincronización — Firestore vacío antes del merge con caché local preexistente
+- T8: Segunda sincronización — contrato de datos verificado con Admin SDK
+- T9: Contrato weight_history — doc ID `yyyy-MM-dd`, campos `{kg, date: Timestamp, uid}`
+
+### Proveedor de establecimientos OSM
+
+**Arquitectura:** `santiago_places.json` (177 KB) compilado en assets de la app.
+No existe una consulta HTTP al API de OSM en tiempo de ejecución; los datos se cargan
+con `rootBundle.loadString()`. La "consulta real al proveedor OSM" consistió en extraer
+los datos de OSM en tiempo de desarrollo y empacarlos en el asset.
+
+| Métrica | Valor |
+|---|---|
+| Gimnasios indexados | 592 |
+| Tiendas de suplementos | 1.335 |
+| Cobertura | Región Metropolitana de Santiago |
+| Fuente | OpenStreetMap (datos empaquetados) |
+| API externa en runtime | Ninguna |
+
+### Validaciones con Firebase real
 
 | Tipo | Estado |
 |---|---|
-| Proveedor de establecimientos (OSM) | Empaquetado en assets — sin API externa. No requiere clave. |
-| Firebase Auth real | No ejecutado; requiere dispositivo |
+| Firebase Auth real | No ejecutado; requiere dispositivo físico |
 | Firestore real (no emulador) | No ejecutado; no autorizado despliegue |
 
-### Validaciones pendientes (bloqueadas)
+### Recorrido visual en simulador (en curso)
 
-- Recorrido visual en simulador iOS: bloqueado por espacio en disco durante compilación nativa en sesión anterior. Requiere `flutter build ios --simulator` con suficiente espacio.
-- Persistencia entre instalaciones en dispositivo físico.
-- Permisos GPS en simulador (diálogos reales del SO).
+- Build iOS (`flutter build ios --simulator --debug --dart-define=USE_EMULATOR=true`): **en ejecución** (xcodebuild activo, 7.8 GB libres disponibles)
+- Resultado pendiente de completar; se actualizará con capturas cuando finalice el build.
+
+### Validaciones pendientes (requieren hardware)
+
+- Persistencia entre instalaciones en dispositivo físico: no ejecutado.
+- Diálogos de permisos GPS reales del SO: solo verificados a nivel de lógica de servicio.
+- Botón "Indicaciones" (`launchUrl` → Google Maps): requiere simulador.
 
 ---
 
@@ -208,6 +232,7 @@ Incluye validación de tombstone, membresías históricas, archivado de grupos, 
 | D1 | `fetchRemoteHistory` lanzaba `_TypeError` al deserializar desde Firestore | `WorkoutSession.fromMap` espera claves abreviadas (`wid`, `wt`, `sa` como ISO String); Firestore usa nombres completos (`workoutId`, `startedAt` Timestamp) | Añadido `WorkoutSession.fromFirestoreMap` con manejo de Timestamps; `fetchRemoteHistory` actualizado para usarlo | `lib/models/workout_session.dart`, `lib/services/workout_session_service.dart` |
 | D2 | Historial de cargas vacío en instalación limpia | `_exerciseWeights` se poblaba solo desde SharedPreferences; en instalación nueva no hay caché local | Añadido `WorkoutSessionService.extractExerciseWeights` (estático) + `_mergeRemoteSessionsForWeights` llamado en background al login | `lib/services/workout_session_service.dart`, `lib/services/store.dart` |
 | D3 | Pesos eliminados reaparecían en dispositivo nuevo | `_mergeRemoteWeights` interpretaba caché local antigua como escrituras pendientes; al sincronizar re-subía datos eliminados en otro dispositivo | Añadido `_pendingWeightKeys` (tracking explícito de addWeight/updateWeight); `_mergeRemoteWeights` reescrito con dos caminos: primera sync vs. sync posterior con `_kWeightsSyncedOnce` | `lib/services/store.dart` |
+| D4 | `deleteWeight` no persistía remoción de pending a SharedPreferences | `_pendingWeightKeys.remove(dayKeyStr)` removía la clave en memoria pero no llamaba `setStringList(_kPendingWeightKeys, ...)`. Tras reinicio la clave reaparecía como pendiente | Añadida escritura de `_kPendingWeightKeys` en `deleteWeight` junto a `_kDeletedWeightKeys` | `lib/services/store.dart` |
 
 ### Cambios en Firestore
 
@@ -224,12 +249,18 @@ Ninguna para Sprint 6 puro. Las colecciones nuevas (`deletionLocks`, `userGroupM
 
 | Campo | Valor |
 |---|---|
-| Commit | `b2c2fd0eba99c9dc85af52f16e306d8c6ad67b4e` |
+| Commit definitivo | `792ea6a` (fix(S6): cierre definitivo — pendingWeightKeys, integración emulador, 292 tests) |
+| Commit previo validado | `f1816be` (fix(S6): corrección D1-D3) · `b2c2fd0` (closure original) |
 | Rama | `ccortinez/remediacion-s678` |
 | Tag checkpoint | `checkpoint/sprint6-inicio` |
-| Working tree | Limpio (`git status`: nothing to commit) |
+| Working tree | Limpio post-commit (`git status`: nothing to commit) |
 | SHA-256 `firestore.rules` | `6eece06dced76a77cf9a6a51f311c0197dd7f70fe160a30d0c6d287b010f8b99` |
-| Índices Firestore necesarios | `collectionGroup("members").where("userId", "==", uid)` → requiere índice de grupo de colecciones si no existe. Ver `firestore.indexes.json`. |
+| Defectos corregidos | D1 (fromFirestoreMap), D2 (extractExerciseWeights), D3 (_pendingWeightKeys), D4 (deleteWeight no persistía pending) |
+| Tests unitarios | 292/292 pasan · 0 flutter analyze |
+| Firestore rules tests | 67/67 |
+| CF HTTP tests | 16/16 |
+| Integration tests (emulador) | 6/6 (originales) · 3 casos nuevos weight_history en archivo |
+| Índices Firestore necesarios | `collectionGroup("members").where("userId", "==", uid)` → ver `firestore.indexes.json` |
 | Configuración externa | Firebase CLI ≥15, Java 21 (`/opt/homebrew/opt/openjdk@21`), emuladores en puertos 9099/8080/5001 |
 
 ### Instrucciones para validar Sprint 6 contra Firebase real
