@@ -6,8 +6,10 @@
 ///   firebase emulators:start --only auth,firestore &
 ///   flutter test integration_test/coach_scanner_integration_test.dart \
 ///     --dart-define=USE_EMULATOR=true \
-///     -d <simulator-id>
+///     -d {simulator-id}
 library;
+
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -48,14 +50,20 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    await Firebase.initializeApp(
-      options: const FirebaseOptions(
-        apiKey: 'fake-api-key',
-        appId: '1:000000000000:ios:0000000000000000',
-        messagingSenderId: '000000000000',
-        projectId: _project,
-      ),
-    );
+    try {
+      await Firebase.initializeApp(
+        options: const FirebaseOptions(
+          apiKey: 'fake-api-key',
+          appId: '1:000000000000:ios:0000000000000000',
+          messagingSenderId: '000000000000',
+          projectId: _project,
+        ),
+      );
+    } on FirebaseException catch (e) {
+      // Firebase ya inicializado por una ejecución anterior — ignorar.
+      if (e.code != 'duplicate-app') rethrow;
+    }
+    // Reconectar siempre a los emuladores (también tras duplicate-app).
     FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
     FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
   });
@@ -290,60 +298,123 @@ void main() {
   });
 
   group('Recorrido completo: Coach + Scanner + Nutrición', () {
-    test('flujo completo local sin Gemini real', () async {
-      // 1. Coach con mock
-      final mock = MockAiAdapter(chatResponse: 'Hoy: pollo con arroz.');
-      final coach = CoachService(mock);
-      final coachResp = await coach.send('¿Qué como hoy?');
-      expect(coachResp.fromAi, isTrue);
-      expect(coachResp.text, isNotEmpty);
+    test('flujo completo con cuenta autenticada en emulador', () async {
+      // Usar cuenta autenticada real en el emulador (no UID fijo sin sesión).
+      final auth = FirebaseAuth.instance;
+      final db = FirebaseFirestore.instance;
 
-      // 2. Scanner: parser con JSON válido
-      final analysisResult = parseAnalysisForTest(
-        '{"items":[{"name":"Pollo","qty":150,"unit":"g","kcal":247,"protein":46,"carbs":0,"fat":5}]}',
-        'test-req-01',
+      final cred = await auth.createUserWithEmailAndPassword(
+        email: _email('recorrido@test.com'),
+        password: 'Test12345!',
       );
-      expect(analysisResult.proposals, hasLength(1));
-      expect(analysisResult.proposals.first.suggestedName, 'Pollo');
+      final uid = cred.user!.uid;
 
-      // 3. FoodService: guardar propuesta
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final svc = FoodService();
-      const uid = 'recorrido_completo_uid';
-      await svc.loadForUser(AccountPreferences(prefs, uid), uid);
+      try {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
 
-      final proposal = analysisResult.proposals.first;
-      final record = FoodRecord(
-        id: 'recorrido_001',
-        uid: uid,
-        foodId: proposal.fromCatalog ? (proposal.catalogId ?? 'ai_r') : 'ai_r',
-        foodName: proposal.suggestedName,
-        refQty: proposal.estimatedQty,
-        refUnit: proposal.estimatedUnit,
-        kcalRef: proposal.kcalEstimated ?? 0,
-        proteinRef: proposal.proteinEstimated ?? 0,
-        carbsRef: proposal.carbsEstimated ?? 0,
-        fatRef: proposal.fatEstimated ?? 0,
-        quantity: proposal.estimatedQty,
-        unit: proposal.estimatedUnit,
-        aiSource: proposal.fromCatalog ? 'AI catalog match' : 'AI estimate',
-        mealType: MealType.almuerzo,
-        consumedAt: DateTime.now(),
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      );
-      await svc.add(record);
+        // 1. Coach con mock — verificar que el mensaje llega al adaptador
+        final coachAdapter = _CapturingCoachAdapter();
+        final coach = CoachService(coachAdapter);
+        final coachResp = await coach.send('¿Qué como hoy?');
+        expect(coachResp.fromAi, isTrue);
+        expect(coachResp.text, isNotEmpty);
+        // Verificar que el mensaje del usuario llegó efectivamente al adaptador
+        expect(coachAdapter.lastUserMessage, '¿Qué como hoy?',
+            reason: 'El mensaje debe llegar al adaptador');
 
-      // 4. Verificar totales del día
-      final total = svc.kcalForDay(DateTime.now());
-      expect(total, greaterThan(0));
+        // 2. Segundo turno: historial acumula
+        await coach.send('¿Y para cenar?');
+        expect(coachAdapter.lastHistoryLength, 2,
+            reason: 'Después de 1er turno, el historial enviado en el 2do turno tiene 2 entradas (1 par)');
 
-      // 5. Reintentar guardado (idempotencia)
-      await svc.add(record);
-      expect(svc.kcalForDay(DateTime.now()), closeTo(total, 0.01));
+        // 3. Scanner: parser con JSON válido
+        final analysisResult = parseAnalysisForTest(
+          '{"items":[{"name":"Pollo","qty":150,"unit":"g","kcal":247,"protein":46,"carbs":0,"fat":5}]}',
+          'test-req-01',
+        );
+        expect(analysisResult.proposals, hasLength(1));
+        expect(analysisResult.proposals.first.suggestedName, 'Pollo');
 
-      coach.dispose();
+        // 4. FoodService: guardar propuesta con uid autenticado real
+        final svc = FoodService();
+        await svc.loadForUser(AccountPreferences(prefs, uid), uid);
+
+        final proposal = analysisResult.proposals.first;
+        final record = FoodRecord(
+          id: 'recorrido_${uid}_001',
+          uid: uid,
+          foodId: proposal.fromCatalog ? (proposal.catalogId ?? 'ai_r') : 'ai_r',
+          foodName: proposal.suggestedName,
+          refQty: proposal.estimatedQty,
+          refUnit: proposal.estimatedUnit,
+          kcalRef: proposal.kcalEstimated ?? 0,
+          proteinRef: proposal.proteinEstimated ?? 0,
+          carbsRef: proposal.carbsEstimated ?? 0,
+          fatRef: proposal.fatEstimated ?? 0,
+          quantity: proposal.estimatedQty,
+          unit: proposal.estimatedUnit,
+          aiSource: proposal.fromCatalog ? 'AI catalog match' : 'AI estimate',
+          mealType: MealType.almuerzo,
+          consumedAt: DateTime.now(),
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        );
+        await svc.add(record);
+
+        // 5. Verificar totales del día
+        final total = svc.kcalForDay(DateTime.now());
+        expect(total, greaterThan(0));
+
+        // 6. Verificar persistencia en Firestore del emulador
+        final snap = await db
+            .collection('users')
+            .doc(uid)
+            .collection('food_records')
+            .doc(record.id)
+            .get();
+        expect(snap.exists, isTrue);
+        expect(snap.data()?['foodName'], 'Pollo');
+
+        // 7. Reintentar guardado (idempotencia): el total no debe cambiar
+        await svc.add(record);
+        expect(svc.kcalForDay(DateTime.now()), closeTo(total, 0.01));
+
+        coach.dispose();
+      } finally {
+        try { await cred.user?.delete(); } catch (_) {}
+      }
     });
   });
+}
+
+// ── Adaptador de captura para verification de mensajes ───────────────────────
+
+class _CapturingCoachAdapter implements AiAdapter {
+  String lastUserMessage = '';
+  int lastHistoryLength = 0;
+
+  @override
+  bool get isConfigured => true;
+
+  @override
+  Future<String> chat(
+    String systemPrompt,
+    List<ChatMessage> history,
+    String userMessage, {
+    String? requestId,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    lastUserMessage = userMessage;
+    lastHistoryLength = history.length;
+    return 'Respuesta coach mock.';
+  }
+
+  @override
+  Future<FoodAnalysisResult> analyzeFood(
+    Uint8List imageBytes, {
+    String? requestId,
+    Duration timeout = const Duration(seconds: 45),
+  }) async =>
+      throw UnimplementedError();
 }

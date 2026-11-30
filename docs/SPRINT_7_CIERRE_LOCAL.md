@@ -76,44 +76,54 @@ Acepta casos límite válidos: aceite de oliva 100g = 900 kcal (9 kcal/g), "tort
 
 ---
 
-## 2. Nuevas Pruebas Unitarias
+## 2. Nuevas Pruebas Unitarias y de Widget
 
 | Archivo | Tests añadidos | Total anterior → nuevo |
 |---------|---------------|------------------------|
-| `test/coach_test.dart` | 5 (excepción inesperada, retry, clearHistory-cancel, dispose-cancel, doble toque) | 51 → 56 |
-| `test/food_analysis_test.dart` | 9 (protein/carbs/fat negativos, tipo incorrecto, desproporcionados ×4, límite aceptable, unidad, S7-E08 catálogo) | 51 → 60 |
+| `test/coach_test.dart` | +9 (5 concurrencia/excepciones + 4 aislamiento A→B) | 36 → 45 |
+| `test/food_analysis_test.dart` | +9 (protein/carbs/fat negativos, tipo incorrecto, desproporcionados ×4, límite aceptable, unidad, S7-E08 catálogo) | 15 → 24 |
+| `test/food_scanner_widget_test.dart` | 10 (nuevo — widget tests FoodScannerPage) | 0 → 10 |
 
-**Nuevas pruebas de concurrencia en coach_test.dart:**
-- `clearHistory durante solicitud pendiente → respuesta descartada` — verifica que cambio de sesión invalida request en curso
-- `dispose durante solicitud → respuesta descartada, no setState crash`
-- `doble toque: segunda solicitud cancela primera, solo segunda retorna texto`
+**Nuevas pruebas de aislamiento de cuenta (coach_test.dart):**
+- `clearHistory invalida request pendiente de sesión anterior` — A envía, clearHistory(), respuesta de A descartada
+- `historial de A no contamina sesión B` — CapturingAdapter verifica que historial enviado quede vacío tras clearHistory
+- `dispose durante A→B: servicio descartado no procesa nuevas solicitudes`
+- `A→B→A: cada instancia CoachService mantiene historial independiente`
+
+**Nuevas pruebas de widget de FoodScannerPage (food_scanner_widget_test.dart):**
+- Consentimiento antes de invocar analyzeFood (3 casos)
+- Flujo análisis: propuesta aparece, preview kcal proporcional, S7-E08 usa catálogo
+- Error noNetwork + reintento exitoso
+- Controles deshabilitados durante guardado (botón Guardar, botón Agregar)
 
 ---
 
-## 3. Nuevo Integration Test S7
+## 3. Integration Tests S7 (ejecutados y verificados)
 
-**Archivo:** `integration_test/coach_scanner_integration_test.dart`
+**Archivo:** `integration_test/coach_scanner_integration_test.dart`  
+**Ejecutado:** 2026-11-30 en simulador iPhone 18 Pro (497AFAF8), emuladores activos (auth:9099, firestore:8080)
 
-Ejecutar (con emulador activo):
 ```bash
 firebase emulators:start --only auth,firestore &
 flutter test integration_test/coach_scanner_integration_test.dart \
-  --dart-define=USE_EMULATOR=true -d <simulator-id>
+  --dart-define=USE_EMULATOR=true -d {simulator-id}
 ```
 
-Recorridos cubiertos (todos con MockAiAdapter, sin Gemini real):
+**Resultado: 9/9 PASS** — sin Gemini real, con MockAiAdapter + Firebase Emulator.
 
-| Test | Descripción |
-|------|-------------|
-| Coach mock → respuesta IA | `CoachService` recibe y retorna texto del mock |
-| Coach fallback noNetwork | Respuesta local no vacía, `fromAi=false` |
-| clearHistory cancela request | Respuesta tardía descartada |
-| Historial entre mensajes | No crash en sesión con 2 turnos |
-| FoodService: añadir, verificar kcal | Record guardado; total correcto |
-| FoodService: idempotencia | Mismo ID ×2 no duplica totales |
-| FoodService: aislamiento A/B | Usuario B no ve registros de A |
-| S7-E08: catálogo kcal coincide | `kcalRef=165 × 150/100 = 247.5` |
-| Recorrido completo Coach+Scanner+Nutrición | 5 pasos: coach → parser → save → total → retry |
+| Test | Descripción | Verificación |
+|------|-------------|--------------|
+| Coach mock → respuesta IA | `CoachService` recibe y retorna texto del mock | ✅ |
+| Coach fallback noNetwork | Respuesta local no vacía, `fromAi=false` | ✅ |
+| clearHistory cancela request | Respuesta tardía descartada | ✅ |
+| Historial entre mensajes | No crash en sesión con 2 turnos | ✅ |
+| FoodService: añadir, verificar kcal | Record guardado; total correcto; Firestore verificado | ✅ |
+| FoodService: idempotencia | Mismo ID ×2 no duplica totales | ✅ |
+| FoodService: aislamiento A/B | Usuario B no ve registros de A | ✅ |
+| S7-E08: catálogo kcal coincide | `kcalRef=165 × 150/100 = 247.5` | ✅ |
+| Recorrido completo autenticado | Cuenta real emulador: coach→parser→save→Firestore→idempotencia | ✅ (mejorado vs anterior — UID sintético fijo reemplazado por cuenta autenticada) |
+
+**S6 integration tests (emulator_offline_test.dart): 9/9 PASS** — sin regresión.
 
 ---
 
@@ -149,18 +159,17 @@ Confirmar en su entorno:
 ### 5.1 Flutter test
 
 ```
-Flutter unit/widget tests    — 335/335  PASS
-  (incluye 51 tests S7 previos + 14 nuevos = 65 tests S7)
-  (incluye 321 tests S6/S7/S8 anteriores)
+Flutter unit/widget tests    — 349/349  PASS  (2026-11-30)
+  (incluye 335 anteriores + 14 nuevos de esta sesión de validación)
 ```
 
-**Desglose S7 nuevo vs anterior:**
+**Desglose nuevos tests en esta sesión de validación:**
 | Suite | Anterior | Nuevo | Total |
 |-------|----------|-------|-------|
-| `test/coach_test.dart` | 36 | +5 | 41 |
-| `test/food_analysis_test.dart` | 15 | +9 | 24 |
-| **Total S7** | 51 | **+14** | **65** |
-| **Total proyecto** | 321 | **+14** | **335** |
+| `test/coach_test.dart` | 41 | +4 (aislamiento A→B) | 45 |
+| `test/food_scanner_widget_test.dart` | 0 | +10 (nuevo — widget tests) | 10 |
+| `test/food_analysis_test.dart` | 24 | +0 | 24 |
+| **Total proyecto** | 335 | **+14** | **349** |
 
 ### 5.2 Flutter analyze
 
@@ -257,9 +266,10 @@ Estado actualizado tras correcciones de esta sesión:
 
 | Archivo | Tests nuevos |
 |---------|-------------|
-| `test/coach_test.dart` | +5 (concurrencia, retry, excepción inesperada) |
+| `test/coach_test.dart` | +9 (5 concurrencia/excepciones + 4 aislamiento A→B) |
 | `test/food_analysis_test.dart` | +9 (nutrientes negativos, desproporcionados, S7-E08) |
-| `integration_test/coach_scanner_integration_test.dart` | 9 tests (nuevo archivo) |
+| `test/food_scanner_widget_test.dart` | 10 (nuevo — widget tests FoodScannerPage) |
+| `integration_test/coach_scanner_integration_test.dart` | 9 tests (mejorado: recorrido completo autenticado, _CapturingCoachAdapter) |
 
 ### Commits de esta sesión
 

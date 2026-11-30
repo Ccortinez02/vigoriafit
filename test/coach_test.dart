@@ -231,6 +231,106 @@ void main() {
     });
   });
 
+  group('Aislamiento de sesión (cambio de cuenta A → B)', () {
+    test('clearHistory invalida request pendiente de sesión anterior', () async {
+      // Escenario:
+      // 1. Usuario A envía solicitud (pendiente con delay)
+      // 2. Se produce cambio de cuenta → clearHistory() en el mismo servicio
+      // 3. Respuesta llega → debe ser descartada (texto vacío)
+      // 4. Nueva sesión B envía solicitud → recibe respuesta limpia
+      final mock = MockAiAdapter(
+        delay: const Duration(milliseconds: 50),
+        chatResponse: 'Respuesta para A',
+      );
+      final svc = CoachService(mock);
+
+      // Paso 1: A envía
+      final pendingA = svc.send('Sesión A: consulta');
+
+      // Paso 2: cambio de cuenta (clearHistory invalida pendingA)
+      svc.clearHistory();
+
+      // Paso 3: respuesta de A descartada
+      final respA = await pendingA;
+      expect(respA.text, isEmpty,
+          reason: 'clearHistory debe descartar respuesta pendiente de sesión A');
+
+      // Paso 4: nuevo mensaje (sesión B) llega limpio, sin historial de A
+      mock.delay = Duration.zero;
+      mock.chatResponse = 'Respuesta para B';
+      final respB = await svc.send('Sesión B: consulta fresca');
+      expect(respB.text, 'Respuesta para B');
+      expect(respB.fromAi, isTrue);
+
+      svc.dispose();
+    });
+
+    test('historial de A no contamina sesión B: capturingAdapter verifica messages', () async {
+      // Verifica que después de clearHistory el historial enviado al adaptador
+      // quede vacío (no hay residuo de la sesión anterior).
+      final adapter = CapturingAdapter();
+      final svc = CoachService(adapter);
+
+      // Sesión A: dos turnos
+      await svc.send('A: mensaje 1');
+      await svc.send('A: mensaje 2');
+      expect(adapter.histories.last.length, 2,
+          reason: 'Después de 2 mensajes el historial tiene 2 entradas (1 par)');
+
+      // Cambio de cuenta
+      svc.clearHistory();
+
+      // Sesión B: primer mensaje debe llegar con historial vacío
+      await svc.send('B: primer mensaje');
+      expect(adapter.histories.last, isEmpty,
+          reason: 'Sesión B debe empezar con historial vacío tras clearHistory');
+
+      svc.dispose();
+    });
+
+    test('dispose durante A→B: servicio descartado no procesa nuevas solicitudes', () async {
+      final mock = MockAiAdapter(chatResponse: 'No debe verse');
+      final svcA = CoachService(mock);
+
+      // Sesión A descarta el servicio (simula navegación fuera de pantalla)
+      svcA.dispose();
+
+      // Envío después de dispose retorna texto vacío
+      final resp = await svcA.send('Consulta después de dispose');
+      expect(resp.text, isEmpty);
+      expect(resp.fromAi, isFalse);
+    });
+
+    test('A→B→A: cada instancia CoachService mantiene historial independiente', () async {
+      final adapterA = CapturingAdapter();
+      final adapterB = CapturingAdapter();
+      final svcA = CoachService(adapterA);
+      final svcB = CoachService(adapterB);
+
+      // A envía 2 mensajes
+      await svcA.send('A1');
+      await svcA.send('A2');
+
+      // B envía 1 mensaje
+      await svcB.send('B1');
+
+      // A tiene 2 pares de historial (4 mensajes: 2 user + 2 model)
+      // La última llamada de A tuvo historial de 2 (el par del primer mensaje)
+      expect(adapterA.histories.length, 2,
+          reason: 'A hizo 2 llamadas');
+      expect(adapterB.histories.length, 1,
+          reason: 'B hizo 1 llamada');
+
+      // El historial de B no tiene mensajes de A
+      expect(adapterB.histories.last.any((m) => m.text.contains('A1') || m.text.contains('A2')),
+          isFalse,
+          reason: 'Historial de B no debe contener mensajes de A');
+
+      svcA.dispose();
+      svcB.dispose();
+    });
+  });
+
   group('Manejo de excepción inesperada y reintento', () {
     test('excepción no-AiException → CoachResponse con texto de error, no crash', () async {
       // Adaptador que lanza una excepción arbitraria

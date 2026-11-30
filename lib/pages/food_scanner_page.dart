@@ -104,7 +104,13 @@ class _EditableProposal {
 /// Escáner de comida con IA: saca/elige una foto, la IA analiza y el usuario
 /// revisa y corrige antes de guardar.
 class FoodScannerPage extends StatefulWidget {
-  const FoodScannerPage({super.key});
+  const FoodScannerPage({super.key, this.testAdapter, this.testInitialBytes});
+
+  /// Inyectado solo en pruebas de widget; en producción se usa null.
+  final AiAdapter? testAdapter;
+
+  /// Bytes de imagen sintética para pruebas de widget (omite ImagePicker).
+  final Uint8List? testInitialBytes;
 
   @override
   State<FoodScannerPage> createState() => _FoodScannerPageState();
@@ -112,7 +118,7 @@ class FoodScannerPage extends StatefulWidget {
 
 class _FoodScannerPageState extends State<FoodScannerPage> {
   final _picker = ImagePicker();
-  final _adapter = kUseGeminiAI ? GeminiAdapter() : MockAiAdapter(injectError: AiError.noConfig);
+  late final AiAdapter _adapter;
 
   _ScanState _state = _ScanState.idle;
   Uint8List? _bytes;
@@ -122,6 +128,17 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
   List<_EditableProposal> _proposals = [];
   MealType _mealType = MealType.almuerzo;
   final DateTime _consumedAt = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _adapter = widget.testAdapter ??
+        (kUseGeminiAI ? GeminiAdapter() : MockAiAdapter(injectError: AiError.noConfig));
+    if (widget.testInitialBytes != null) {
+      _bytes = widget.testInitialBytes;
+      _state = _ScanState.picking;
+    }
+  }
 
   @override
   void dispose() {
