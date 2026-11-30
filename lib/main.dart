@@ -25,19 +25,22 @@ void main() async {
   Object? startupError;
   StackTrace? startupStack;
   try {
-    // En modo emulador usamos opciones demo para coincidir con el project ID
-    // del emulador (demo-vigoriafit). DefaultFirebaseOptions usa vigoria-fe224,
-    // que choca con singleProjectMode del emulador y causa permission-denied.
-    await Firebase.initializeApp(
-      options: _useEmulator
-          ? const FirebaseOptions(
-              apiKey: 'fake-api-key',
-              appId: '1:123456789:ios:abcdef',
-              messagingSenderId: '123456789',
-              projectId: 'demo-vigoriafit',
-            )
-          : DefaultFirebaseOptions.currentPlatform,
-    );
+    // En modo emulador el GoogleService-Info.plist debe contener opciones demo
+    // (fake-api-key / demo-vigoriafit) para evitar error [core/duplicate-app]:
+    // Firebase iOS SDK 11+ auto-configura desde el plist antes de main() y la
+    // platform interface lanza si la API key del plist no coincide con _options.
+    if (_useEmulator) {
+      await Firebase.initializeApp(
+        options: const FirebaseOptions(
+          apiKey: 'fake-api-key',
+          appId: '1:123456789:ios:abcdef123456',
+          messagingSenderId: '123456789',
+          projectId: 'demo-vigoriafit',
+        ),
+      );
+    } else {
+      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    }
     // App Check: protege Firebase AI Logic contra uso no autorizado.
     // USE_EMULATOR=true → se omite App Check (el emulador no lo valida y
     //   AppleProvider.debug bloquea indefinidamente sin token en consola).

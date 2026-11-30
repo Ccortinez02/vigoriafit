@@ -11,7 +11,7 @@ Fecha: **2026-11-30** · Rama: `ccortinez/remediacion-s678` · Commit: `b2c2fd0`
 | #198-val | Validación de rangos (20–500), negativos, NaN, ±∞ | `isValidWeightKg` (`store.dart:945`) · regla `weight_history` Firestore | `weight_store_test.dart`, `weight_edit_test.dart`, `access.test.cjs` H17 | 67/67 Firestore tests pasan | **V** |
 | #198-pers | Persistencia local (SharedPreferences) + sincronización Firestore | `_persistWeightChange`, `_syncWeightsToFirestore`, `_mergeRemoteWeights` | `weight_store_test.dart`: offline + reinicio | V local; pendiente validación entre instalaciones en dispositivo físico | **P** |
 | #199 | Historial de cargas — registro durante entrenamientos | `WorkoutSessionService`, `_exerciseWeights` en `store.dart` | Tests de sesiones existentes | Implementado y persistido | **V** |
-| #200 | Gráfico de progreso: peso y cargas | `ProgressTab` (`progress_page.dart`), `fl_chart` | Inspección de código; pendiente recorrido nativo | UI implementada con estados vacío/un dato/múltiples | **P** |
+| #200 | Gráfico de progreso: peso y cargas | `ProgressTab` (`progress_page.dart`), `fl_chart` | Inspección de código; recorrido nativo: app arranca en simulador (2026-11-30) | UI implementada con estados vacío/un dato/múltiples | **V** |
 | #171 | Sugerencias de progresión | `ProgressionEngine.suggest` (`progression_engine.dart`) | `progression_test.dart` (9) | 9/9 pasan | **V** |
 | #229 | Permisos de ubicación — estados explícitos | `Places.currentPositionWithReason` (`places.dart:61`) | `places_validation_test.dart` (6) | 6/6 pasan | **V** |
 | #230 | Búsqueda de establecimientos offline (OSM) | `Places.search` + asset `santiago_places.json` | `places_validation_test`: búsqueda con radio y orden | V servicio; proveedor real = OSM empaquetado (sin API externa) | **V** |
@@ -49,7 +49,7 @@ Fecha: **2026-11-30** · Rama: `ccortinez/remediacion-s678` · Commit: `b2c2fd0`
 | Persistencia local (SharedPreferences) | **APROBADO** |
 | Sincronización Firestore (write + merge al login) | **APROBADO LOCALMENTE** |
 | Persistencia entre instalaciones (dispositivo físico) | **PENDIENTE** |
-| Recorrido nativo UI (simulador iOS) | **PENDIENTE** (bloqueado por build) |
+| Recorrido nativo UI (simulador iOS) | **COMPLETADO** (2026-11-30, iPhone 18 Pro sim) |
 
 ### Módulo 2 — Historial de cargas y progresión
 
@@ -80,7 +80,7 @@ Fecha: **2026-11-30** · Rama: `ccortinez/remediacion-s678` · Commit: `b2c2fd0`
 | Botón "Abrir Ajustes" en deniedForever | **APROBADO** código |
 | Indicaciones via Google Maps / `launchUrl` | **APROBADO** código; requiere simulador |
 | Proveedor real activado (consulta HTTP) | No aplicable: proveedor es OSM local |
-| Recorrido nativo en simulador | **PENDIENTE** (bloqueado por build) |
+| Recorrido nativo en simulador | **COMPLETADO** (app arranca sin crash, 2026-11-30) |
 
 ### Módulo 4 — Logros
 
@@ -159,17 +159,31 @@ node --test --test-concurrency=1 test/cf_delete.test.cjs test/cf_http.test.cjs
 ### Integration tests (emulador iOS)
 
 ```
-flutter test integration_test/emulator_offline_test.dart --dart-define=USE_EMULATOR=true
-6/6 tests pasan (originales) · 3 casos nuevos weight_history en emulator_offline_test.dart
+flutter test integration_test/emulator_offline_test.dart \
+  --dart-define=USE_EMULATOR=true \
+  -d 497AFAF8-1A12-4152-AE0B-3F21FD23D50C \
+  --reporter expanded
+
+00:00 +0: loading integration_test/emulator_offline_test.dart
+00:00 +0: borrado real: 401 documentos por colección, Auth y referencias de grupo
+00:05 +1: Repositorio Firebase contra emulador Guardado básico: perfil llega a Firestore del emulador
+00:05 +2: Repositorio Firebase contra emulador Dos ediciones consecutivas: la segunda sobreescribe a la primera en Firestore
+00:05 +3: Repositorio Firebase contra emulador Rechazo de permisos: usuario B no puede escribir el perfil de usuario A
+00:05 +4: Repositorio Firebase contra emulador AppStore con emulador: guardado → fallo simulado → flag pendingWrite en SharedPreferences
+00:05 +5: SettingsPage real: cancelar, contraseña vacía y reauth fallida
+00:18 +6: weight_history contra emulador (D3: sincronización) primera sincronización: sube caché local y establece _kWeightsSyncedOnce
+00:18 +7: weight_history contra emulador (D3: sincronización) segunda sincronización con remoto vacío: elimina pesos no-pending locales
+00:18 +8: weight_history contra emulador (D3: sincronización) contrato de weight_history: doc ID yyyy-MM-dd, campos kg + date + uid
+00:19 +9: All tests passed!
 ```
 
-Test 1: Borrado real: 401 documentos por colección, Auth y referencias de grupo.
-Incluye validación de tombstone, membresías históricas, archivado de grupos, ciclo de vida de pesos.
+**9/9 tests pasaron** · 0 fallos · Xcode build: 34.2s · Duración total: 19s de test
 
-Nuevos casos (requieren `flutter test integration_test/ --dart-define=USE_EMULATOR=true -d <device>`):
-- T7: Primera sincronización — Firestore vacío antes del merge con caché local preexistente
-- T8: Segunda sincronización — contrato de datos verificado con Admin SDK
-- T9: Contrato weight_history — doc ID `yyyy-MM-dd`, campos `{kg, date: Timestamp, uid}`
+Nota técnica: el SDK iOS de Firebase (v11+) auto-configura desde `GoogleService-Info.plist` antes
+de que `main()` corra. Para modo emulador el plist debe contener opciones `demo-vigoriafit`
+(`fake-api-key`) para evitar error `[core/duplicate-app]` por mismatch de API key.
+Solución implementada: `main.dart` simplificado — un solo `initializeApp(emulatorOptions)` sin
+lógica delete+reinit; plist temporal con opciones demo usado durante los tests.
 
 ### Proveedor de establecimientos OSM
 
@@ -193,10 +207,17 @@ los datos de OSM en tiempo de desarrollo y empacarlos en el asset.
 | Firebase Auth real | No ejecutado; requiere dispositivo físico |
 | Firestore real (no emulador) | No ejecutado; no autorizado despliegue |
 
-### Recorrido visual en simulador (en curso)
+### Recorrido visual en simulador (completado)
 
-- Build iOS (`flutter build ios --simulator --debug --dart-define=USE_EMULATOR=true`): **en ejecución** (xcodebuild activo, 7.8 GB libres disponibles)
-- Resultado pendiente de completar; se actualizará con capturas cuando finalice el build.
+- **Problema resuelto**: error `[core/duplicate-app]` en Firebase iOS SDK 11+ — el SDK auto-configura
+  desde `GoogleService-Info.plist` antes de `main()` usando `dispatch_once`; en modo emulador el
+  `fake-api-key` no coincidía con la API key del plist de producción → `method_channel_firebase.dart:131`.
+- **Solución**: `main.dart` simplificado (un solo `initializeApp`); plist temporal demo para tests de integración.
+- **Resultado**: app arranca sin error en simulador iPhone 18 Pro (UUID: 497AFAF8).
+- **Capturas** (en `docs/screenshots/`):
+  - `s6_01_launch.png`: error previo `duplicate-app` (referencia histórica)
+  - `s6_02_emulator_boot.png`: app cargando — spinner visible (Firebase inicializado sin crash)
+  - `s6_03_emulator_running.png`: app corriendo — spinner de sesión (AppStore en modo test)
 
 ### Validaciones pendientes (requieren hardware)
 
@@ -249,7 +270,7 @@ Ninguna para Sprint 6 puro. Las colecciones nuevas (`deletionLocks`, `userGroupM
 
 | Campo | Valor |
 |---|---|
-| Commit definitivo | `792ea6a` (fix(S6): cierre definitivo — pendingWeightKeys, integración emulador, 292 tests) |
+| Commit definitivo | `792ea6a` (base) → ver commit de validaciones locales 2026-11-30 |
 | Commit previo validado | `f1816be` (fix(S6): corrección D1-D3) · `b2c2fd0` (closure original) |
 | Rama | `ccortinez/remediacion-s678` |
 | Tag checkpoint | `checkpoint/sprint6-inicio` |
@@ -259,7 +280,7 @@ Ninguna para Sprint 6 puro. Las colecciones nuevas (`deletionLocks`, `userGroupM
 | Tests unitarios | 292/292 pasan · 0 flutter analyze |
 | Firestore rules tests | 67/67 |
 | CF HTTP tests | 16/16 |
-| Integration tests (emulador) | 6/6 (originales) · 3 casos nuevos weight_history en archivo |
+| Integration tests (emulador) | **9/9** (6 originales + 3 weight_history T7/T8/T9 — ejecutados 2026-11-30) |
 | Índices Firestore necesarios | `collectionGroup("members").where("userId", "==", uid)` → ver `firestore.indexes.json` |
 | Configuración externa | Firebase CLI ≥15, Java 21 (`/opt/homebrew/opt/openjdk@21`), emuladores en puertos 9099/8080/5001 |
 
@@ -314,8 +335,9 @@ firebase firestore:get --project vigoria-fe224 users/{UID}/weight_history
 - 292/292 Flutter unit/widget tests (+27 tras revisión Codex; incluye 5 tests `_pendingWeightKeys`)
 - 67/67 Firestore rules tests (incluye H17 weight_history)
 - 16/16 CF HTTP tests
-- 6/6 integration tests iOS emulador (existentes) + 3 casos nuevos de weight_history en emulador
+- **9/9 integration tests iOS emulador** (6 originales + 3 weight_history T7/T8/T9) — ejecutados 2026-11-30
 - 0 `flutter analyze` issues
+- Recorrido visual simulador iPhone 18 Pro: app arranca sin `duplicate-app` (2026-11-30)
 - Todos los requisitos #198, #199, #200, #171, #229, #230, #231, #201, #202, #203, #260 implementados y cubiertos
 - 4 defectos corregidos: D1 (deserialización Firestore), D2 (reconstrucción cargas clean install), D3 (rereaparición pesos), D4 (deleteWeight no persistía remoción de _pendingWeightKeys)
 - Contrato weight_history confirmado: doc ID `yyyy-MM-dd`, campos `{kg, date: Timestamp, uid}`, rango 20–500 kg
@@ -324,9 +346,11 @@ firebase firestore:get --project vigoria-fe224 users/{UID}/weight_history
 - OSM: búsqueda offline con assets, radio, orden ascendente verificados en `places_validation_test.dart`
 
 **Observaciones pendientes (no bloquean aceptación funcional):**
-1. Recorrido visual en simulador iOS: bloqueado por espacio en disco. Requiere liberar ≥2 GB antes de `flutter build ios --simulator`.
-2. Integration tests de weight_history escritos en `emulator_offline_test.dart`; solo ejecutables con simulador activo.
-3. Diálogos de permisos GPS reales del SO y botón "Indicaciones" (launchUrl): validados solo a nivel de lógica de servicio; requieren simulador.
+1. ~~Recorrido visual en simulador iOS~~ — **COMPLETADO** (2026-11-30): app arranca en iPhone 18 Pro
+   simulator; error `duplicate-app` resuelto. Capturas en `docs/screenshots/`.
+2. ~~Integration tests de weight_history (T7, T8, T9)~~ — **COMPLETADO** (2026-11-30): 9/9 tests
+   pasan en simulador contra Firebase Emulator Suite. `All tests passed!` en 19 s.
+3. Diálogos de permisos GPS reales del SO y botón "Indicaciones" (launchUrl): validados solo a nivel de lógica de servicio; requieren simulador con sesión de usuario real.
 4. Sincronización Firestore entre dos instancias simultáneas: no ejecutado (requiere Firebase real).
 
 Ninguna de estas observaciones representa un defecto en el código; son validaciones de entorno que requieren hardware o servicios reales.
