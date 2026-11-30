@@ -382,6 +382,16 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
     final carbs   = safeNum('carbs');
     final fat     = safeNum('fat');
 
+    // Sanity: kcal absolute cap (pure fat ≈ 9 kcal/g; nothing realistic exceeds
+    // 9000 kcal for a single food item in any reasonable serving).
+    if (kcal != null && kcal > 9000) {
+      throw const AiException(AiError.invalidResponse, 'kcal > 9000: disproportionate');
+    }
+    // Density cap for measured units: even pure fat is <9.5 kcal/g.
+    if (kcal != null && (unit == 'g' || unit == 'ml') && kcal > qty * 10) {
+      throw const AiException(AiError.invalidResponse, 'kcal density > 10 kcal/unit: disproportionate');
+    }
+
     final catalogMatch = _matchCatalog(name);
     proposals.add(FoodProposal(
       suggestedName:    name,
