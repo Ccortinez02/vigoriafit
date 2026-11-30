@@ -116,6 +116,18 @@ class CoachService {
         fromAi: false,
         error: e.kind,
       );
+    } catch (e) {
+      // Excepción inesperada del adaptador (no AiException): no debe crashear la UI.
+      sw.stop();
+      debugPrint('[KPI_COACH] ${sw.elapsedMilliseconds}ms | UNEXPECTED: $e');
+      if (_disposed || _pendingRequestId != reqId) {
+        return const CoachResponse(text: '', fromAi: false);
+      }
+      return CoachResponse(
+        text: _errorMessage(AiError.unknown, e.toString()),
+        fromAi: false,
+        error: AiError.unknown,
+      );
     }
   }
 
