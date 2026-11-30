@@ -165,6 +165,8 @@ class AppStore extends ChangeNotifier {
   SyncState get profileSyncState => _profileSyncState;
   bool get loaded => _loaded;
   List<WeightEntry> get weights => List.unmodifiable(_weights);
+  // Para integration tests: permite esperar a que _mergeRemoteWeights concluya.
+  Future<void>? get mergeWeightsFutureForTesting => _mergeWeightsFuture;
   bool get workoutReminderOn => _workoutReminderOn;
   int get workoutHour => _workoutHour;
   int get workoutMinute => _workoutMinute;
@@ -994,8 +996,11 @@ class AppStore extends ChangeNotifier {
     final entries = _weights.map((e) => e.toJson()).toList();
     await cache.setStringList(_kWeights, entries);
     if (epoch != _epoch) throw StateError('La sesión cambió.');
-    // Sync all current weights to Firestore (fire-and-forget; failures don't block UI).
-    _syncWeightsToFirestore(_weights.toList());
+    // Solo sincronizar escrituras pendientes, no toda la caché local.
+    final toSync = _weights
+        .where((w) => _pendingWeightKeys.contains(dayKey(w.date)))
+        .toList();
+    if (toSync.isNotEmpty) _syncWeightsToFirestore(toSync);
     if (profileKg != null) {
       final updated = _profile.copy()..weightKg = profileKg;
       _profile = updated;
@@ -1034,7 +1039,18 @@ class AppStore extends ChangeNotifier {
         'kg': e.kg,
         'date': Timestamp.fromDate(e.date),
         'uid': uid,
-      }).catchError((_) {});
+      }).then((_) async {
+        // Confirmada por el servidor: limpiar clave pendiente.
+        if (_pendingWeightKeys.remove(dk)) {
+          final cache = _accountPrefs;
+          if (cache != null) {
+            await cache.setStringList(
+                _kPendingWeightKeys, _pendingWeightKeys.toList());
+          }
+        }
+      }).catchError((_) {
+        // Fallo de red: la clave permanece pendiente para reintento.
+      });
     }
   }
 

@@ -48,6 +48,10 @@ class WorkoutSessionService extends ChangeNotifier {
   // Guard contra doble operación simultánea
   bool _operationInProgress = false;
 
+  // Generación de sesión: se incrementa en clearForUser() para invalidar
+  // respuestas asíncronas de sesiones previas antes de que escriban en _history.
+  int _sessionGeneration = 0;
+
   WorkoutSession? get activeSession => _active;
   List<WorkoutSession> get history => List.unmodifiable(_history);
   SessionSyncState get syncState => _syncState;
@@ -117,6 +121,7 @@ class WorkoutSessionService extends ChangeNotifier {
 
   /// Limpia estado al cerrar sesión o cambiar de cuenta.
   void clearForUser() {
+    _sessionGeneration++;
     _active = null;
     _history = [];
     _syncState = SessionSyncState.local;
@@ -320,6 +325,7 @@ class WorkoutSessionService extends ChangeNotifier {
     FirebaseFirestore db, {
     DocumentSnapshot? after,
   }) async {
+    final gen = _sessionGeneration;
     try {
       var q = db
           .collection('users')
@@ -330,6 +336,8 @@ class WorkoutSessionService extends ChangeNotifier {
           .limit(30);
       if (after != null) q = q.startAfterDocument(after);
       final snap = await q.get();
+      // Guard: sesión cambió mientras esperábamos la respuesta de red.
+      if (gen != _sessionGeneration) return;
       for (final doc in snap.docs) {
         final remote = WorkoutSession.fromFirestoreMap(doc.id, uid, doc.data());
         final i = _history.indexWhere((s) => s.id == remote.id);

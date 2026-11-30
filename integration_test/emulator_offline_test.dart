@@ -433,7 +433,7 @@ void main() {
 
   group('weight_history contra emulador (D3: sincronización)', () {
     test(
-      'primera sincronización: sube caché local y establece _kWeightsSyncedOnce',
+      'primera sincronización: sube caché local al remoto y establece _kWeightsSyncedOnce',
       () async {
         final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
           email: _email('weight-first@test.local'),
@@ -441,25 +441,54 @@ void main() {
         );
         final uid = cred.user!.uid;
 
-        // Pre-cargar pesos en SharedPreferences (simula instalación preexistente).
         final today = DateTime.now();
         final yesterday = today.subtract(const Duration(days: 1));
+        final todayKey =
+            '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+        final yesterdayKey =
+            '${yesterday.year}-${yesterday.month.toString().padLeft(2, '0')}-${yesterday.day.toString().padLeft(2, '0')}';
+
+        // Simular instalación preexistente: pesos en caché local, sin syncedOnce.
         SharedPreferences.setMockInitialValues({
           'vigoria_v2_${uid}_brio_weights_v1': [
-            '{"d":"${today.toIso8601String()}","k":72.5}',
-            '{"d":"${yesterday.toIso8601String()}","k":71.0}',
+            '{"d":"${today.toIso8601String()}","kg":72.5}',
+            '{"d":"${yesterday.toIso8601String()}","kg":71.0}',
           ],
         });
 
-        // Verificar que no hay pesos en Firestore antes del merge.
-        final snapBefore = await FirebaseFirestore.instance
+        final store = AppStore(
+          auth: FirebaseAccountAuth(),
+          profiles: FirebaseProfileRepository(),
+          clearReminders: () async {},
+        );
+        await store.load();
+        // Esperar a que _mergeRemoteWeights termine (sube caché local al emulador).
+        await (store.mergeWeightsFutureForTesting ?? Future<void>.value());
+        // Esperar a que las escrituras Firestore sean confirmadas.
+        await FirebaseFirestore.instance.waitForPendingWrites();
+
+        // T7a: las dos entradas locales deben estar en Firestore.
+        final snap = await FirebaseFirestore.instance
             .collection('users')
             .doc(uid)
             .collection('weight_history')
             .get(const GetOptions(source: Source.server));
-        expect(snapBefore.docs, isEmpty,
-            reason: 'Firestore debe estar vacío antes del primer merge');
+        expect(snap.docs.length, 2,
+            reason:
+                'Primera sincronización debe subir los 2 pesos de la caché local');
+        final ids = snap.docs.map((d) => d.id).toSet();
+        expect(ids, containsAll([todayKey, yesterdayKey]));
 
+        // T7b: _kWeightsSyncedOnce debe ser true en SharedPreferences.
+        final prefs = await SharedPreferences.getInstance();
+        expect(
+          prefs.getBool('vigoria_v2_${uid}_brio_weights_synced_once_v1') ?? false,
+          isTrue,
+          reason:
+              '_kWeightsSyncedOnce debe establecerse tras la primera sincronización',
+        );
+
+        store.dispose();
         await FirebaseAuth.instance.signOut();
       },
     );
@@ -473,30 +502,49 @@ void main() {
         );
         final uid = cred.user!.uid;
 
-        // Escribir directamente en Firestore vía Admin REST (simula sync previa).
         final today = DateTime.now();
-        final dk = '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('weight_history')
-            .doc(dk)
-            .set({'kg': 70.0, 'date': Timestamp.fromDate(today), 'uid': uid});
-        await FirebaseFirestore.instance.waitForPendingWrites();
+        final yesterday = today.subtract(const Duration(days: 1));
 
-        // Verificar que el documento llegó al emulador.
+        // Simular dispositivo que ya sincronizó antes: pesos locales no-pending,
+        // hasSyncedOnce=true, y el remoto está vacío (el usuario borró todo
+        // desde otro dispositivo).
+        SharedPreferences.setMockInitialValues({
+          'vigoria_v2_${uid}_brio_weights_v1': [
+            '{"d":"${today.toIso8601String()}","kg":70.0}',
+            '{"d":"${yesterday.toIso8601String()}","kg":69.5}',
+          ],
+          'vigoria_v2_${uid}_brio_weights_synced_once_v1': true,
+          // Sin entradas en _kPendingWeightKeys → ambas son no-pending.
+        });
+        // Firestore (emulador) vacío: sin documentos en weight_history.
+
+        final store = AppStore(
+          auth: FirebaseAccountAuth(),
+          profiles: FirebaseProfileRepository(),
+          clearReminders: () async {},
+        );
+        await store.load();
+        await (store.mergeWeightsFutureForTesting ?? Future<void>.value());
+
+        // T8a: los pesos no-pending deben haber sido eliminados del estado local.
+        expect(
+          store.weights,
+          isEmpty,
+          reason:
+              'Remoto vacío + hasSyncedOnce → pesos no-pending deben eliminarse del local',
+        );
+
+        // T8b: Firestore debe seguir vacío (no había pending que subir).
         final snap = await FirebaseFirestore.instance
             .collection('users')
             .doc(uid)
             .collection('weight_history')
-            .doc(dk)
             .get(const GetOptions(source: Source.server));
-        expect(snap.exists, isTrue,
-            reason: 'El documento de peso debe existir en Firestore');
-        expect((snap.data()?['kg'] as num?)?.toDouble(), closeTo(70.0, 0.01));
-        expect(snap.data()?['uid'], uid);
-        expect(snap.data()?['date'], isA<Timestamp>());
+        expect(snap.docs, isEmpty,
+            reason:
+                'Firestore debe permanecer vacío: no había pesos pendientes');
 
+        store.dispose();
         await FirebaseAuth.instance.signOut();
       },
     );
