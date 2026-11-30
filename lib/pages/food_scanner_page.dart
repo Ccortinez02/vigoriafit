@@ -49,8 +49,21 @@ class _EditableProposal {
   /// don't have. 'unidad' is a count and is never compatible with g/ml.
   bool isUnitCompatible(String newUnit) => newUnit == unit;
 
+  // S7-E08: When fromCatalog=true the saved FoodRecord uses catalog reference
+  // values, so the preview must also use them to avoid a display/save mismatch.
+  FoodCatalogItem? _catalogItem() {
+    if (!fromCatalog || proposal.catalogId == null) return null;
+    final id = proposal.catalogId!;
+    for (final cat in FoodCatalog.all) {
+      if (cat.id == id) return cat;
+    }
+    return null;
+  }
+
   double? get kcal {
     final q = qty;
+    final cat = _catalogItem();
+    if (cat != null) return cat.refQty > 0 ? cat.kcal * q / cat.refQty : cat.kcal;
     final k = proposal.kcalEstimated;
     if (k == null) return null;
     final refQty = proposal.estimatedQty;
@@ -59,6 +72,8 @@ class _EditableProposal {
 
   double? get protein {
     final q = qty;
+    final cat = _catalogItem();
+    if (cat != null) return cat.refQty > 0 ? cat.proteinG * q / cat.refQty : cat.proteinG;
     final p = proposal.proteinEstimated;
     if (p == null) return null;
     final refQty = proposal.estimatedQty;
@@ -67,6 +82,8 @@ class _EditableProposal {
 
   double? get carbs {
     final q = qty;
+    final cat = _catalogItem();
+    if (cat != null) return cat.refQty > 0 ? cat.carbsG * q / cat.refQty : cat.carbsG;
     final c = proposal.carbsEstimated;
     if (c == null) return null;
     final refQty = proposal.estimatedQty;
@@ -75,6 +92,8 @@ class _EditableProposal {
 
   double? get fat {
     final q = qty;
+    final cat = _catalogItem();
+    if (cat != null) return cat.refQty > 0 ? cat.fatG * q / cat.refQty : cat.fatG;
     final f = proposal.fatEstimated;
     if (f == null) return null;
     final refQty = proposal.estimatedQty;
@@ -494,9 +513,9 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
               // Ítems
               ...List.generate(_proposals.length, (i) => _proposalTile(i)),
 
-              // Agregar alimento
+              // Agregar alimento — F2: disabled during save to prevent snapshot mutation
               TextButton.icon(
-                onPressed: () => setState(() {
+                onPressed: _state == _ScanState.saving ? null : () => setState(() {
                   _proposals.add(_EditableProposal(const FoodProposal(
                     suggestedName: '',
                     estimatedQty: 100,
@@ -615,9 +634,11 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
                 ),
               ),
               const SizedBox(width: 8),
+              // F2: disabled during save to prevent snapshot mutation
               IconButton(
-                icon: Icon(Icons.close_rounded, color: AppColors.muted),
-                onPressed: () => setState(() {
+                icon: Icon(Icons.close_rounded,
+                    color: _state == _ScanState.saving ? AppColors.faint : AppColors.muted),
+                onPressed: _state == _ScanState.saving ? null : () => setState(() {
                   _proposals[i].dispose();
                   _proposals.removeAt(i);
                 }),
