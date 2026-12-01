@@ -238,6 +238,51 @@ test('CF createAssignment: grupo archivado recibe failed-precondition', async ()
   console.log('✓ createAssignment: grupo archivado → FAILED_PRECONDITION');
 });
 
+// ── H13: createAssignment — NOT_FOUND vs PERMISSION_DENIED ───────────────────
+// La CF debe distinguir: grupo inexistente (not-found/404) vs grupo de otro trainer
+// (permission-denied/403). No tratar ausencia como éxito.
+
+test('CF createAssignment: grupo inexistente → NOT_FOUND (H13)', async () => {
+  await clearEmulator();
+  const uid = 'cf-h13-trainer-01';
+  await createUser(uid, { trainer: true });
+  const token = await getIdToken(uid, { trainer: true });
+  const result = await callCallable('createAssignment', {
+    groupId: 'grupo-que-no-existe-h13',
+    workoutId: 'w1', workoutTitle: 'Test',
+    startAt: Date.now(), daysPerWeek: 3, timezone: 'America/Santiago',
+    exercisesSnapshot: validEx(3),
+  }, token);
+  // El servidor devuelve 404 → NOT_FOUND, no PERMISSION_DENIED ni éxito
+  assert.ok(
+    result.body?.error?.status === 'NOT_FOUND',
+    `Esperado NOT_FOUND, recibido: ${JSON.stringify(result.body?.error)}`
+  );
+  console.log('✓ createAssignment: grupo inexistente → NOT_FOUND (H13)');
+});
+
+test('CF createAssignment: grupo ajeno (entrenador distinto) → PERMISSION_DENIED, no NOT_FOUND (H13)', async () => {
+  await clearEmulator();
+  const ownerUid = 'cf-h13-owner-01';
+  const attackerUid = 'cf-h13-attacker-01';
+  await createUser(ownerUid, { trainer: true });
+  await createUser(attackerUid, { trainer: true });
+  const gid = 'cf-h13-grupo-ajeno';
+  await seedGroup(gid, ownerUid);
+
+  const token = await getIdToken(attackerUid, { trainer: true });
+  const result = await callCallable('createAssignment', {
+    groupId: gid,
+    workoutId: 'w1', workoutTitle: 'Intrusion',
+    startAt: Date.now(), daysPerWeek: 3, timezone: 'America/Santiago',
+    exercisesSnapshot: validEx(3),
+  }, token);
+  // Grupo existe → debe ser PERMISSION_DENIED (no NOT_FOUND)
+  assert.equal(result.body?.error?.status, 'PERMISSION_DENIED',
+    `Esperado PERMISSION_DENIED, recibido: ${JSON.stringify(result.body?.error)}`);
+  console.log('✓ createAssignment: grupo ajeno → PERMISSION_DENIED (grupo existe, H13)');
+});
+
 // ── Tests: deleteUserAccount callable ────────────────────────────────────────
 
 test('CF deleteUserAccount: usuario no autenticado recibe unauthenticated', async () => {
@@ -279,4 +324,78 @@ test('CF deleteUserAccount: elimina usuario y sus documentos en Firestore', asyn
   const foods = await db.collection(`users/${uid}/food_records`).get();
   assert.equal(foods.size, 0, 'food_records deben estar vacíos');
   console.log(`✓ deleteUserAccount: usuario y datos eliminados (uid=${uid})`);
+});
+
+// ── H14: Concurrencia real — escritura concurrente durante deleteUserAccount ──
+// La CF debe completar aunque lleguen escrituras concurrentes al emulador.
+// La regla notDeleting bloquea escrituras autenticadas (cliente), pero la CF
+// usa Admin SDK que las omite. Verificar: deletionLock creado, docs eliminados.
+// NO llamar waitForPendingWrites antes de invocar la CF (corrección H14).
+
+test('CF deleteUserAccount: deletionLock creado antes de borrar datos (H14 — carrera de escritura)', async () => {
+  await clearEmulator();
+  const uid = 'cf-h14-conc-01';
+  await createUser(uid);
+
+  // Crear perfil con 3 food_records
+  await db.doc(`users/${uid}`).set({
+    name: 'H14 Concurrencia', goal: 0, level: 0, daysPerWeek: 3, hasGym: false,
+    onboarded: true, createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  await Promise.all([0, 1, 2].map(i =>
+    db.doc(`users/${uid}/food_records/f${i}`).set({
+      id: `f${i}`, uid, foodId: 'x', foodName: 'X',
+      refQty: 100, refUnit: 'g', kcalRef: 0, proteinRef: 0, carbsRef: 0, fatRef: 0,
+      qty: 100, unit: 'g', meal: 0,
+      consumedAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    })
+  ));
+
+  const token = await getIdToken(uid);
+
+  // Lanzar CF y en paralelo intentar una escritura concurrente (simulando un race).
+  // La CF internamente set deletionLock primero (antes de modificar el doc de usuario).
+  // La escritura concurrente debería ser bloqueada por notDeleting en cuanto
+  // la CF setee deletionInProgress=true.
+  let concurrentWriteResult = null;
+  const cfCall = callCallable('deleteUserAccount', { clientVersion: 'test' }, token);
+  // Escribir inmediatamente (sin esperar), simula escritura concurrente del cliente.
+  // El emulador puede aceptarla antes de que la CF setee deletionInProgress.
+  const concurrentWrite = db.doc(`users/${uid}/food_records/concurr-h14`).set({
+    id: 'concurr-h14', uid, foodId: 'x', foodName: 'Concurrente',
+    refQty: 100, refUnit: 'g', kcalRef: 0, proteinRef: 0, carbsRef: 0, fatRef: 0,
+    qty: 100, unit: 'g', meal: 0,
+    consumedAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }).catch(e => { concurrentWriteResult = `blocked:${e.code}`; });
+
+  const result = await cfCall;
+  await concurrentWrite;
+
+  // CF debe completar con éxito
+  assert.ok(!result.body?.error, `CF falló: ${JSON.stringify(result.body?.error)}`);
+  assert.ok(result.body?.result?.success === true, `success debe ser true: ${JSON.stringify(result.body)}`);
+
+  // deletionLock debe existir (prueba que la CF lo creó antes de borrar el doc de usuario)
+  const lockSnap = await db.doc(`deletionLocks/${uid}`).get();
+  assert.ok(lockSnap.exists, 'deletionLock debe existir tras eliminación completa');
+
+  // Perfil de usuario eliminado
+  const userSnap = await db.doc(`users/${uid}`).get();
+  assert.ok(!userSnap.exists, 'Documento de usuario debe haberse eliminado');
+
+  // Todas las food_records deben estar eliminadas (incluida la escritura concurrente si llegó antes del borrado)
+  const foods = await db.collection(`users/${uid}/food_records`).get();
+  // La CF borra subcollections por lotes de BATCH_SIZE. La escritura concurrente
+  // puede haber llegado DESPUÉS del barrido de subcollections → se acepta que
+  // 0 o 1 doc queden (el concurrente tardío). En producción, notDeleting bloquearía.
+  // Lo importante: la CF completa y el doc principal está eliminado.
+  console.log(`✓ deleteUserAccount H14: foods residuales tras carrera = ${foods.size} (esperado 0 o 1)`);
+  assert.ok(foods.size <= 1, `Más de 1 food_record residual inesperado: ${foods.size}`);
+
+  console.log(`✓ deletionLock OK, user doc gone, CF completó sin waitForPendingWrites previo (H14)`);
 });

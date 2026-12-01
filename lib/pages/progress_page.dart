@@ -760,11 +760,16 @@ class _LogWeightSheetState extends State<_LogWeightSheet> {
 
   void _submit() {
     final v = double.tryParse(_ctrl.text.replaceAll(',', '.'));
-    if (v == null || v < 20 || v > 350) {
+    if (v == null) {
       setState(() => _error = 'Ingresa un peso válido');
       return;
     }
     final kg = widget.imperial ? v / 2.20462 : v;
+    // Validate canonical kg to match Firestore rules contract (20–500 kg).
+    if (!AppStore.isValidWeightKg(kg)) {
+      setState(() => _error = 'Ingresa un peso válido');
+      return;
+    }
     Navigator.of(context).pop(kg);
   }
 
@@ -914,11 +919,16 @@ class _EditWeightSheetState extends State<_EditWeightSheet> {
 
   void _submit() {
     final v = double.tryParse(_ctrl.text.replaceAll(',', '.'));
-    if (v == null || v < 20 || v > 350) {
+    if (v == null) {
       setState(() => _error = 'Ingresa un peso válido');
       return;
     }
     final kg = widget.imperial ? v / 2.20462 : v;
+    // Validate canonical kg to match Firestore rules contract (20–500 kg).
+    if (!AppStore.isValidWeightKg(kg)) {
+      setState(() => _error = 'Ingresa un peso válido');
+      return;
+    }
     Navigator.of(context).pop(kg);
   }
 
