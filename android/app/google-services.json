@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "1092988210930-2ekpkqd8d19l65tr142kf56ut19l4iiq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.vigoriafit.vigoriafit",
+            "certificate_hash": "4009265f718ffd3841c2581f756fe4f35290ab29"
+          }
+        },
+        {
           "client_id": "1092988210930-ha8ltriu6ra7dv3ftuagrmr6gjsmh593.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
@@ -37,6 +45,13 @@
             {
               "client_id": "1092988210930-ma0im54a1hh5ls5u8dq2fuh45c5q4qqt.apps.googleusercontent.com",
               "client_type": 3
+            },
+            {
+              "client_id": "1092988210930-6hmbujv136utdlovrla7vdooh72gk6k7.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.vigoriafit.vigoriafit"
+              }
             }
           ]
         }
