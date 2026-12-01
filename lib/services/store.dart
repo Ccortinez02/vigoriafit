@@ -488,6 +488,9 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
         'groupIds': FieldValue.arrayRemove([gid]),
         'updatedAt': FieldValue.serverTimestamp(),
       }).catchError((_) {});
+      // Eliminar doc de miembro para que las reglas Firestore (member(gid) usa
+      // exists(groups/{gid}/members/{uid})) rechacen acceso tras abandonar el grupo.
+      db.doc('groups/$gid/members/$uid').delete().catchError((_) {});
     }
   }
 
