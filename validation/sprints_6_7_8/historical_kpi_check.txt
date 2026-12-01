@@ -1,0 +1,7 @@
+Arithmetic check of historical table only; NOT new provider requests.
+n=30
+sum_ms=122445
+mean_ms=4081.50
+p95_inc_ms=8166.55
+max_ms=14540
+No participant roster or raw per-request evidence verified.

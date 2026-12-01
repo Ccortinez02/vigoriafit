@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -24,21 +25,44 @@ void main() async {
   Object? startupError;
   StackTrace? startupStack;
   try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
+    // En modo emulador el GoogleService-Info.plist debe contener opciones demo
+    // (fake-api-key / demo-vigoriafit) para evitar error [core/duplicate-app]:
+    // Firebase iOS SDK 11+ auto-configura desde el plist antes de main() y la
+    // platform interface lanza si la API key del plist no coincide con _options.
+    if (_useEmulator) {
+      await Firebase.initializeApp(
+        options: const FirebaseOptions(
+          apiKey: 'fake-api-key',
+          appId: '1:123456789:ios:abcdef123456',
+          messagingSenderId: '123456789',
+          projectId: 'demo-vigoriafit',
+        ),
+      );
+    } else {
+      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    }
     // App Check: protege Firebase AI Logic contra uso no autorizado.
-    // En simulador/debug → proveedor debug (requiere token registrado en consola).
-    // En dispositivo real → App Attest (iOS) / Play Integrity (Android).
-    // Sin App Check enforced en consola, las llamadas funcionan igual;
-    // el enforce se activa desde Firebase Console cuando App Check esté validado.
-    await FirebaseAppCheck.instance.activate(
-      androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
-      appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
-    );
+    // USE_EMULATOR=true → se omite App Check (el emulador no lo valida y
+    //   AppleProvider.debug bloquea indefinidamente sin token en consola).
+    // kDebugMode → proveedor debug (requiere token registrado en consola).
+    // Producción → App Attest (iOS) / Play Integrity (Android).
+    if (!_useEmulator) {
+      await FirebaseAppCheck.instance.activate(
+        androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
+        appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
+      );
+    }
     if (_useEmulator) {
       await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
+      // Desactivar persistencia offline ANTES de useFirestoreEmulator para que
+      // useFirestoreEmulator preserve el flag vía copyWith. Sin esto el SDK iOS
+      // confirma transacciones localmente sin esperar ACK del servidor, lo que
+      // rompe las pruebas de integración que verifican datos vía REST.
+      FirebaseFirestore.instance.settings =
+          const Settings(persistenceEnabled: false, cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED);
       FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
+      FirebaseFunctions.instanceFor(region: 'us-central1')
+          .useFunctionsEmulator('127.0.0.1', 5001);
       // Aplicar flags de prueba ANTES de cargar el perfil para que el estado
       // de red esté listo cuando _restoreAccount empiece a llamar a Firestore.
       await DebugNetworkController.applyStartupFlags();
@@ -48,7 +72,10 @@ void main() async {
     // En modo emulador no se solicitan permisos de notificaciones para no
     // bloquear la UI con el diálogo del sistema durante pruebas automatizadas.
     if (!_useEmulator) await Notifications.init();
-    await AppStore.instance.load();
+    // En modo emulador (pruebas de integración), el singleton AppStore
+    // no se inicializa: cada test gestiona su propio estado para evitar
+    // que las operaciones de fondo del singleton interfieran con las pruebas.
+    if (!_useEmulator) await AppStore.instance.load();
   } catch (e, st) {
     startupError = e;
     startupStack = st;

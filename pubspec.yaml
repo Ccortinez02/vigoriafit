@@ -52,13 +52,14 @@ dependencies:
   firebase_auth: ^5.3.3        # autenticación (Google real)
   google_sign_in: ^6.2.2       # botón "Continuar con Google"
   cloud_firestore: ^5.5.0      # base de datos en la nube (rol entrenador/grupos)
+  cloud_functions: ^5.1.5      # HTTPS callables (createAssignment R3)
   audioplayers: ^6.7.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  # integration_test:
-  #   sdk: flutter
+  integration_test:
+    sdk: flutter
   http: ^1.2.0
 
   flutter_launcher_icons: ^0.14.3

@@ -35,7 +35,7 @@ class ProgressionEngine {
     UnitSystem units = UnitSystem.metric,
   }) {
     // Solo entradas con peso registrado
-    final valid = history.where((e) => e.kg > 0).toList();
+    final valid = history.where((e) => e.kg.isFinite && e.kg > 0).toList();
     if (valid.length < 2) {
       return const ProgressionSuggestion(
         kind: ProgressionKind.insufficient,

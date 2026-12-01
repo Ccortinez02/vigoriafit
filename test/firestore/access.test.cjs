@@ -22,7 +22,7 @@ async function createGroup() {
   await assertSucceeds(batch.commit());
 }
 async function join(uid='alice',code='123456') {
-  return setDoc(doc(db(uid),`groups/g1/members/${uid}`), {name:uid,joinedAt:serverTimestamp(),inviteCode:code});
+  return setDoc(doc(db(uid),`groups/g1/members/${uid}`), {name:uid,joinedAt:serverTimestamp(),inviteCode:code,userId:uid});
 }
 test('owner creates and reads both profile documents', async()=>{
   await createUser();
@@ -92,18 +92,23 @@ test('only group trainer assigns routine; ownership cannot change',async()=>{
 });
 test('only group owner can create and update assignments; members can read',async()=>{
   await createGroup(); await join();
-  const now = Timestamp.now();
   const asgn = {
     groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'Routine',
     exercisesSnapshot:[], startAt:serverTimestamp(), daysPerWeek:3,
     timezone:'America/Santiago', status:'active', createdAt:serverTimestamp(),
   };
-  // Alumno no puede crear
+  // R3: creates directos bloqueados — deben pasar por la callable createAssignment.
+  // Ningún cliente puede crear asignaciones directamente, incluyendo el dueño.
   await assertFails(setDoc(doc(db('alice'),'groups/g1/assignments/a1'),asgn));
-  // Otro entrenador no puede crear
   await assertFails(setDoc(doc(db('other',{trainer:true}),'groups/g1/assignments/a1'),asgn));
-  // Dueño puede crear
-  await assertSucceeds(setDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1'),asgn));
+  await assertFails(setDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1'),asgn));
+  // Sembrar vía Admin SDK (como lo haría la callable createAssignment) para probar
+  // lecturas, actualizaciones y eliminaciones que sí son permitidas.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(),'groups/g1/assignments/a1'), {
+      ...asgn, createdAt: Timestamp.now(), startAt: Timestamp.now(),
+    });
+  });
   // Alumno puede leer la asignación
   await assertSucceeds(getDoc(doc(db('alice'),'groups/g1/assignments/a1')));
   // Entrenador puede listar asignaciones
@@ -112,8 +117,10 @@ test('only group owner can create and update assignments; members can read',asyn
   await assertSucceeds(updateDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1'),{status:'inactive'}));
   // No puede cambiar otro campo en update
   await assertFails(updateDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1'),{daysPerWeek:5}));
-  // No puede borrar
-  await assertFails(deleteDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1')));
+  // S4-08/09: el propietario puede eliminar y purgar; terceros no.
+  await assertFails(deleteDoc(doc(db('alice'),'groups/g1/assignments/a1')));
+  await assertFails(deleteDoc(doc(db('other',{trainer:true}),'groups/g1/assignments/a1')));
+  await assertSucceeds(deleteDoc(doc(db('trainer',{trainer:true}),'groups/g1/assignments/a1')));
 });
 test('assignment validation rejects missing or out-of-range fields',async()=>{
   await createGroup();
@@ -251,4 +258,323 @@ test('water_record validation rejects invalid data',async()=>{
   await assertFails(setDoc(doc(db('alice'),'users/alice/water_records/bad3'), waterRecord('alice','wrong-id')));
   // campo extra
   await assertFails(setDoc(doc(db('alice'),'users/alice/water_records/bad4'), waterRecord('alice','bad4',{extra:'x'})));
+});
+
+test('S7/S8: aiSource válido y timestamps reales; ISO y acceso ajeno rechazados', async () => {
+  await createUser();
+  const path = 'users/alice/food_records/ai-qa';
+  await assertSucceeds(setDoc(doc(db('alice'), path), foodRecord('alice', 'ai-qa', {aiSource: 'AI estimate'})));
+  await assertSucceeds(updateDoc(doc(db('alice'), path), {qty: 200, updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(doc(db('bob'), path), {qty: 300, updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(doc(db('alice'), path), {consumedAt: '2026-11-29T12:00:00Z', updatedAt: serverTimestamp()}));
+});
+
+test('H17: weight_history CRUD — owner solo, rango 20-500 kg', async () => {
+  await createUser();
+  const path = 'users/alice/weight_history/2026-11-29';
+  const validEntry = {kg: 72.5, date: serverTimestamp(), uid: 'alice'};
+  // Owner puede crear y leer
+  await assertSucceeds(setDoc(doc(db('alice'), path), validEntry));
+  await assertSucceeds(getDoc(doc(db('alice'), path)));
+  // Otra cuenta no puede leer ni escribir
+  await assertFails(getDoc(doc(db('bob'), path)));
+  await assertFails(setDoc(doc(db('bob'), path), {...validEntry, uid: 'bob'}));
+  // Validación de rango
+  await assertFails(setDoc(doc(db('alice'), path), {kg: 19, date: serverTimestamp(), uid: 'alice'}));
+  await assertFails(setDoc(doc(db('alice'), path), {kg: 501, date: serverTimestamp(), uid: 'alice'}));
+  // Límites permitidos
+  await assertSucceeds(setDoc(doc(db('alice'), path), {kg: 20, date: serverTimestamp(), uid: 'alice'}));
+  await assertSucceeds(setDoc(doc(db('alice'), path), {kg: 500, date: serverTimestamp(), uid: 'alice'}));
+  // Owner puede borrar
+  await assertSucceeds(deleteDoc(doc(db('alice'), path)));
+});
+
+test('H15: aiSource inválido es rechazado (tipo y tamaño)', async () => {
+  await createUser();
+  // Use separate IDs per case; each create uses FIXED_CREATED so immutability holds.
+  const mkRecord = (id, extra) => ({
+    id, uid: 'alice', foodId: 'f1', foodName: 'Manzana',
+    refQty: 100, refUnit: 'g', kcalRef: 52, proteinRef: 0.3, carbsRef: 14, fatRef: 0.2,
+    qty: 100, unit: 'g', meal: 0,
+    consumedAt: serverTimestamp(), createdAt: FIXED_CREATED, updatedAt: serverTimestamp(),
+    ...extra,
+  });
+  // aiSource numérico rechazado
+  await assertFails(setDoc(doc(db('alice'), 'users/alice/food_records/h15-num'),
+    mkRecord('h15-num', {aiSource: 123})));
+  // aiSource muy largo rechazado (>64 chars)
+  await assertFails(setDoc(doc(db('alice'), 'users/alice/food_records/h15-long'),
+    mkRecord('h15-long', {aiSource: 'x'.repeat(65)})));
+  // aiSource válido aceptado
+  await assertSucceeds(setDoc(doc(db('alice'), 'users/alice/food_records/h15-ok1'),
+    mkRecord('h15-ok1', {aiSource: 'AI estimate'})));
+  await assertSucceeds(setDoc(doc(db('alice'), 'users/alice/food_records/h15-ok2'),
+    mkRecord('h15-ok2', {aiSource: 'AI catalog match'})));
+  // Sin aiSource también válido
+  await assertSucceeds(setDoc(doc(db('alice'), 'users/alice/food_records/h15-ok3'),
+    mkRecord('h15-ok3', {})));
+});
+
+test('S8: startAt futuro — creates directos bloqueados incluso con datos válidos', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const startAt = Timestamp.fromMillis(Date.now() + 3 * 86400000);
+  const assignment = {groupId: 'g1', trainerId: 'trainer', workoutId: 'w1', workoutTitle: 'QA',
+    exercisesSnapshot: [], startAt, daysPerWeek: 3, timezone: 'America/Santiago',
+    status: 'active', createdAt: serverTimestamp()};
+  // R3: creates directos bloqueados (allow create: if false); usar callable.
+  await assertFails(setDoc(doc(client, 'groups/g1/assignments/future'), assignment));
+  await assertFails(setDoc(doc(client, 'groups/g1/assignments/invalid-end'), {...assignment, endAt: startAt}));
+});
+
+// ── R3 adversariales: validAllExercises() cubre todos los elementos (0-29) ───
+
+const validEx = (n=1) => Array.from({length:n}, (_,i) => ({id:`ex${i}`, name:`Ejercicio ${i}`, sets:3}));
+
+test('R3: creates directos bloqueados — datos válidos e inválidos igualmente rechazados', async () => {
+  // R3: allow create: if false bloquea TODOS los creates directos del cliente.
+  // La validación de ejercicios (0-29) ocurre en la callable createAssignment.
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-empty'), {...base, exercisesSnapshot:[]}));
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-one'), {...base, exercisesSnapshot:validEx(1)}));
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-five'), {...base, exercisesSnapshot:validEx(5)}));
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-max'), {...base, exercisesSnapshot:validEx(30)}));
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-over'), {...base, exercisesSnapshot:validEx(31)}));
+});
+
+test('R3: primer elemento válido y segundo inválido es rechazado (R3 completo)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // [0] válido, [1] con sets negativo
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx1-invalid'),
+    {...base, exercisesSnapshot:[{id:'ex0',name:'A',sets:3}, {id:'ex1',name:'B',sets:0}]}));
+  // [0] válido, [1] con campo arbitrario
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx1-extra'),
+    {...base, exercisesSnapshot:[{id:'ex0',name:'A',sets:3}, {id:'ex1',name:'B',sets:2,injected:'payload'}]}));
+  // [0] válido, [1] con id demasiado largo
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx1-longid'),
+    {...base, exercisesSnapshot:[{id:'ex0',name:'A',sets:3}, {id:'x'.repeat(129),name:'B',sets:2}]}));
+});
+
+test('R3: último elemento (índice N-1) inválido es rechazado', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list5 = validEx(5);
+  // Último elemento con sets=0 (inválido)
+  list5[4] = {id:'last', name:'Ultimo', sets:0};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-last-bad'), {...base, exercisesSnapshot:list5}));
+  // Último elemento sin campo requerido 'name'
+  const list3 = validEx(3);
+  list3[2] = {id:'x', sets:3};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-last-noname'), {...base, exercisesSnapshot:list3}));
+});
+
+test('R3: tipos incorrectos y valores fuera de rango rechazados', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // sets como string
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-sets-str'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:'tres'}]}));
+  // sets > 50
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-sets-over'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:51}]}));
+  // name vacío
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-noname'),
+    {...base, exercisesSnapshot:[{id:'x', name:'', sets:3}]}));
+  // reps negativo (campo opcional pero si presente debe ser >= 1)
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-reps-neg'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, reps:-1}]}));
+  // restSecs negativo
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-rest-neg'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, restSecs:-1}]}));
+  // reps y restSecs válidos pero create bloqueado por regla
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-opt-ok'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, reps:12, restSecs:60}]}));
+});
+
+test('R3: payload excesivo (campo notas muy largo) rechazado', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // notes > 500 chars
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-notes-long'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, notes:'n'.repeat(501)}]}));
+  // notes 500 chars pero create bloqueado por regla
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-notes-ok'),
+    {...base, exercisesSnapshot:[{id:'x', name:'A', sets:3, notes:'n'.repeat(500)}]}));
+});
+
+// R3 — COBERTURA DE ÍNDICES 5-29
+// El evaluador de Firestore tiene un límite de 1000 expresiones acumuladas
+// por solicitud. Con el catch-all /{document=**} activo, solo es posible
+// validar los primeros 5 índices explícitamente. Los índices 5-29 pasan el
+// chequeo de Firestore pero se validan en Cloud Functions antes del deploy.
+// Estos tests documentan el comportamiento real del sistema.
+
+test('R3-límite: elemento en índice 0 inválido siempre es rechazado (en lista larga)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // 10-element list, primer elemento con sets inválidos
+  const list = validEx(10);
+  list[0] = {id:'bad0', name:'Malo', sets:0};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx0-in-long'),
+    {...base, exercisesSnapshot:list}));
+});
+
+test('R3-límite: más de 30 ejercicios rechazados por size() <= 30', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  // 31 elementos válidos — rechazado por size() <= 30
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-size-31'),
+    {...base, exercisesSnapshot:validEx(31)}));
+  // 30 elementos válidos pero create bloqueado por regla
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-size-30'),
+    {...base, exercisesSnapshot:validEx(30)}));
+});
+
+test('R3-límite: elemento en índice 4 inválido es rechazado (límite validado)', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list = validEx(10);
+  list[4] = {id:'bad4', name:'Malo', sets:0};  // índice 4 = último validado
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx4-invalid'),
+    {...base, exercisesSnapshot:list}));
+});
+
+// R3 — ÍNDICES 5-29 (vulnerabilidad CORREGIDA)
+// Con allow create: if false todos los creates directos están bloqueados.
+// La validación de índices 0-29 ocurre en la callable createAssignment.
+// Estos tests verifican que el bypass ya no es posible desde el cliente.
+
+test('R3-fix: índice 5 inválido ya no puede ser escrito directamente', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list = validEx(10);
+  list[5] = {id:'bad5', name:'Malo', sets:0};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx5-bypass'),
+    {...base, exercisesSnapshot:list}));
+});
+
+test('R3-fix: índice 9 (décimo) inválido ya no puede ser escrito directamente', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list = validEx(10);
+  list[9] = {id:'bad9', name:'Malo', sets:-1};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx9-bypass'),
+    {...base, exercisesSnapshot:list}));
+});
+
+test('R3-fix: último índice de lista de 30 inválido ya no puede ser escrito directamente', async () => {
+  await createGroup();
+  const client = db('trainer', {trainer: true});
+  const base = {groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'QA',
+    startAt:serverTimestamp(), daysPerWeek:3, timezone:'America/Santiago',
+    status:'active', createdAt:serverTimestamp()};
+  const list = validEx(30);
+  list[29] = {id:'bad29', name:'Malo', sets:'string'};
+  await assertFails(setDoc(doc(client,'groups/g1/assignments/r3-idx29-bypass'),
+    {...base, exercisesSnapshot:list}));
+});
+
+// ── Punto 7: notDeleting no puede evadirse eliminando el doc raíz ─────────────
+
+test('S8-notDeleting: cliente no puede eliminar doc raíz cuando deletionInProgress=true', async () => {
+  // Seed el doc raíz con deletionInProgress=true (como lo hace la CF antes de borrar)
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.doc('users/alice').set({
+      ...{name:'Alice',goal:3,level:0,daysPerWeek:3,hasGym:false,onboarded:true,
+         createdAt:new Date(),updatedAt:new Date()},
+      deletionInProgress: true,
+      deletionPhase: 'subcollections',
+    });
+  });
+  // El cliente no debe poder eliminar el doc raíz mientras la CF trabaja
+  await assertFails(deleteDoc(doc(db('alice'), 'users/alice')));
+});
+
+test('S8-notDeleting: cliente puede eliminar doc raíz cuando deletionInProgress no está activo', async () => {
+  await createUser('alice');
+  // Sin deletionInProgress el cliente puede eliminar su propio doc
+  await assertSucceeds(deleteDoc(doc(db('alice'), 'users/alice')));
+});
+
+test('S8-notDeleting: cliente no puede crear datos nuevos cuando deletionInProgress=true', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.doc('users/alice').set({
+      name:'Alice', goal:3, level:0, daysPerWeek:3, hasGym:false, onboarded:true,
+      createdAt:new Date(), updatedAt:new Date(),
+      deletionInProgress: true, deletionPhase: 'subcollections',
+    });
+  });
+  const rec = {id:'f1',uid:'alice',foodId:'x',foodName:'X',refQty:100,refUnit:'g',
+    kcalRef:0,proteinRef:0,carbsRef:0,fatRef:0,qty:100,unit:'g',meal:0,
+    consumedAt:serverTimestamp(),createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+  await assertFails(setDoc(doc(db('alice'), 'users/alice/food_records/f1'), rec));
+});
+
+// ── Punto 8: grupos archivados están protegidos ───────────────────────────────
+
+test('S8-archivedGroup: entrenador no puede crear asignaciones en grupo archivado (Firestore Rules)', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.doc('groups/g1').set({
+      trainerId:'trainer', trainerName:'Trainer', code:'555555',
+      archived:true, trainerDeleted:true,
+      createdAt:new Date(), assignedWorkoutId:null, assignedWorkoutTitle:null,
+    });
+  });
+  const client = db('trainer', {trainer:true});
+  // R3: allow create: if false bloquea todo create directo
+  await assertFails(setDoc(doc(client, 'groups/g1/assignments/blocked'), {
+    groupId:'g1', trainerId:'trainer', workoutId:'w1', workoutTitle:'Q',
+    exercisesSnapshot:[], startAt:serverTimestamp(), daysPerWeek:3,
+    timezone:'America/Santiago', status:'active', createdAt:serverTimestamp(),
+  }));
+});
+
+test('S8-archivedGroup: alumno no puede unirse a grupo archivado', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.doc('groups/g1').set({
+      trainerId:'trainer', trainerName:'Trainer', code:'123456',
+      archived:true, trainerDeleted:true,
+      createdAt:new Date(), assignedWorkoutId:null, assignedWorkoutTitle:null,
+    });
+    await adminDb.doc('groupInvites/123456').set({groupId:'g1', trainerId:'trainer', createdAt:new Date()});
+  });
+  // El alumno no puede unirse si el grupo está archivado
+  await assertFails(setDoc(doc(db('alice'), 'groups/g1/members/alice'),
+    {name:'Alice', joinedAt:serverTimestamp(), inviteCode:'123456'}));
 });

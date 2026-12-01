@@ -24,7 +24,7 @@ class MealIdea {
   final int protein; // g
   final MealType type;
   final List<Goal> goals;
-  /// Clave de la foto en assets/food/<image>.jpg
+  /// Clave de la foto en assets/food/`image`.jpg
   final String image;
   /// Alérgenos que contiene (para ocultarla si el usuario es alérgico).
   final List<Allergy> allergens;

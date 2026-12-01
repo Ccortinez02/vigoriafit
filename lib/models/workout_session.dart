@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 /// Tipo de registro de un ejercicio durante la sesión.
 enum TrackingType {
   /// Solo repeticiones (e.g. crunch, jumping jacks).
@@ -219,4 +221,30 @@ class WorkoutSession {
 
   factory WorkoutSession.fromJson(String s) =>
       WorkoutSession.fromMap(jsonDecode(s) as Map<String, dynamic>);
+
+  /// Construye una WorkoutSession a partir de un documento de Firestore.
+  /// Los campos usan nombres completos (workoutId, startedAt Timestamp, etc.)
+  /// a diferencia de [fromMap] que usa claves abreviadas para almacenamiento local.
+  factory WorkoutSession.fromFirestoreMap(
+    String id,
+    String uid,
+    Map<String, dynamic> m,
+  ) =>
+      WorkoutSession(
+        id: id,
+        uid: uid,
+        workoutId: m['workoutId'] as String,
+        workoutTitle: m['workoutTitle'] as String,
+        startedAt: (m['startedAt'] as Timestamp).toDate(),
+        status: WorkoutStatus.values[(m['status'] as int? ?? 0).clamp(0, 2)],
+        exercises: (m['exercises'] as List<dynamic>?)
+                ?.map((e) => SessionExercise.fromMap(
+                    Map<String, dynamic>.from(e as Map)))
+                .toList() ??
+            [],
+        finishedAt: (m['finishedAt'] as Timestamp?)?.toDate(),
+        syncState: SessionSyncState.confirmed,
+        assignmentId: m['assignmentId'] as String?,
+        groupId: m['groupId'] as String?,
+      );
 }

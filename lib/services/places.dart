@@ -7,7 +7,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../models/place.dart';
 
-enum LocationResult { ok, denied, deniedForever, serviceDisabled, timeout }
+enum LocationResult { ok, denied, deniedForever, serviceDisabled, timeout, error }
 
 /// Busca gimnasios y tiendas de suplementos/farmacias cercanos.
 ///
@@ -23,6 +23,11 @@ class Places {
   Places._();
 
   static Map<String, List<NearbyPlace>>? _cache;
+
+  // ignore: invalid_use_of_visible_for_testing_member
+  static void setTestCache(Map<String, List<NearbyPlace>> data) => _cache = data;
+
+  static void resetCache() => _cache = null;
 
   static Future<Map<String, List<NearbyPlace>>> _data() async {
     if (_cache != null) return _cache!;
@@ -54,36 +59,46 @@ class Places {
   /// pueda distinguir entre permiso negado permanente (→ openAppSettings),
   /// servicio apagado, o timeout.
   static Future<(Position?, LocationResult)> currentPositionWithReason() async {
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      return (null, LocationResult.serviceDisabled);
-    }
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-    }
-    if (perm == LocationPermission.deniedForever) {
-      return (null, LocationResult.deniedForever);
-    }
-    if (perm == LocationPermission.denied) {
-      return (null, LocationResult.denied);
-    }
     try {
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.best,
-          timeLimit: Duration(seconds: 12),
-        ),
-      );
-      return (pos, LocationResult.ok);
-    } on TimeoutException {
-      final last = await Geolocator.getLastKnownPosition();
-      if (last != null) return (last, LocationResult.ok);
-      return (null, LocationResult.timeout);
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        return (null, LocationResult.serviceDisabled);
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.deniedForever) {
+        return (null, LocationResult.deniedForever);
+      }
+      if (perm == LocationPermission.denied) {
+        return (null, LocationResult.denied);
+      }
+      try {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.best,
+            timeLimit: Duration(seconds: 12),
+          ),
+        );
+        return (pos, LocationResult.ok);
+      } on TimeoutException {
+        return _lastPositionOr(LocationResult.timeout);
+      } catch (_) {
+        return _lastPositionOr(LocationResult.error);
+      }
     } catch (_) {
+      return (null, LocationResult.error);
+    }
+  }
+
+  static Future<(Position?, LocationResult)> _lastPositionOr(LocationResult reason) async {
+    try {
       final last = await Geolocator.getLastKnownPosition();
       if (last != null) return (last, LocationResult.ok);
-      return (null, LocationResult.timeout);
+    } catch (_) {
+      // La consulta de respaldo también puede fallar por permisos/plataforma.
     }
+    return (null, reason);
   }
 
   /// Versión simplificada para compatibilidad retroactiva.

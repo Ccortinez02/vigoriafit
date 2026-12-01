@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
 import '../services/store.dart';
+import '../widgets/achievement_notifications.dart';
 import 'coach_page.dart';
 import 'nutrition_page.dart';
 import 'progress_page.dart';
@@ -40,7 +41,10 @@ class _RootPageState extends State<RootPage> {
 
   Widget _scaffold() {
     return Scaffold(
-      body: IndexedStack(index: _index, children: _tabs),
+      body: AchievementNotifications(
+        store: AppStore.instance,
+        child: IndexedStack(index: _index, children: _tabs),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),

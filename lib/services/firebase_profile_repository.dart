@@ -37,8 +37,11 @@ class FirebaseProfileRepository implements ProfileRepository {
       ref.get(const GetOptions(source: Source.server)),
       health.get(const GetOptions(source: Source.server)),
     ]).timeout(const Duration(seconds: 20));
-    var base = values[0].data();
-    var private = values[1].data();
+    // Usar .exists en lugar de data()!=null: el SDK iOS puede retornar data()={}
+    // (mapa vacío, no null) para documentos inexistentes contra el emulador,
+    // lo que haría que la condición siguiente sea false y se salte la transacción.
+    var base = values[0].exists ? values[0].data() : null;
+    var private = values[1].exists ? values[1].data() : null;
     if (base == null || private == null) {
       await _db
           .runTransaction((tx) async {
@@ -59,20 +62,26 @@ class FirebaseProfileRepository implements ProfileRepository {
                 'updatedAt': FieldValue.serverTimestamp(),
               });
             }
-            base = a.data() ?? {..._basic(initial), 'onboarded': false};
-            private = b.data() ?? _private(initial);
+            // SDK iOS emulador puede retornar exists=true con data()={} dentro de la
+            // transacción para docs inexistentes; verificar también isNotEmpty.
+            final aData = a.exists ? a.data() : null;
+            final bData = b.exists ? b.data() : null;
+            base = (aData != null && aData.isNotEmpty ? aData : null) ?? {..._basic(initial), 'onboarded': false};
+            private = (bData != null && bData.isNotEmpty ? bData : null) ?? _private(initial);
           })
           .timeout(const Duration(seconds: 20));
     }
     final current = FirebaseAuth.instance.currentUser;
     if (current?.uid != user.uid) throw StateError('La sesión cambió.');
     final token = await current!.getIdTokenResult();
-    final isTrainerClaim = token.claims?['trainer'] == true;
-    final isTrainerEmail = current.email?.toLowerCase().trim() == 'entrenador@gmail.com';
+    // H16: Role is determined solely by the Firebase Auth custom claim 'trainer'.
+    // Email-based role check removed: it granted UI access without server authorization.
+    final isTrainer = token.claims?['trainer'] == true;
+    final merged = {...base!, ...private!};
     return AccountProfile(
-      Profile.fromMap({...base!, ...private!}),
+      Profile.fromMap(merged),
       onboarded: base!['onboarded'] == true,
-      trainer: isTrainerClaim || isTrainerEmail,
+      trainer: isTrainer,
     );
   }
 

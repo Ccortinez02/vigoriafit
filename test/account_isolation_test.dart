@@ -196,7 +196,7 @@ void main() {
   });
 
   test(
-    'Weight changes persist remotely and failed saves preserve history',
+    'Weight changes preserve a consistent local draft when remote save fails',
     () async {
       await store.load();
       await store.login('alice', 'password');
@@ -205,9 +205,11 @@ void main() {
       expect(profiles.profiles['alice']!.profile.weightKg, 75);
       profiles.failSave = true;
       await expectLater(store.addWeight(80), throwsStateError);
-      // Durante la sesión: _profile en memoria no se actualiza tras un fallo.
-      expect(store.profile.weightKg, 75);
-      expect(store.weights.last.kg, 75);
+      // El remoto conserva lo confirmado; perfil e historial locales conservan
+      // juntos el borrador offline, también después de reabrir la sesión.
+      expect(profiles.profiles['alice']!.profile.weightKg, 75);
+      expect(store.profile.weightKg, 80);
+      expect(store.weights.last.kg, 80);
       await store.logout();
       await store.login('alice', 'password');
       // Sprint 2: el borrador (80) sobrevive al reinicio gracias al flag
@@ -215,6 +217,7 @@ void main() {
       // confirmado pasa a ser 80 en local y en el repositorio remoto falso.
       // Este comportamiento cumple el criterio 6 del sprint.
       expect(store.profile.weightKg, 80);
+      expect(store.weights.last.kg, 80);
     },
   );
 }

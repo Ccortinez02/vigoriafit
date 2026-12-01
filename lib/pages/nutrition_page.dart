@@ -1629,7 +1629,7 @@ class _NutritionTabState extends State<NutritionTab> {
     if (ok != true) return;
     final ml = int.tryParse(ctrl.text.trim());
     if (ml == null || ml <= 0) {
-      if (mounted) {
+      if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Ingresa una cantidad válida en ml.')));
       }
@@ -1659,7 +1659,7 @@ class _NutritionTabState extends State<NutritionTab> {
     if (ok != true) return;
     final ml = int.tryParse(ctrl.text.trim());
     if (ml == null || ml <= 0) {
-      if (mounted) {
+      if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Ingresa una cantidad válida en ml.')));
       }
@@ -1668,7 +1668,7 @@ class _NutritionTabState extends State<NutritionTab> {
     try {
       await AppStore.instance.waters.update(r.id, amountMl: ml);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
@@ -1693,7 +1693,7 @@ class _NutritionTabState extends State<NutritionTab> {
     if (ok != true) return;
     final ml = int.tryParse(ctrl.text.trim());
     if (ml == null || ml <= 0) {
-      if (mounted) {
+      if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Ingresa una cantidad válida.')));
       }
@@ -1702,7 +1702,7 @@ class _NutritionTabState extends State<NutritionTab> {
     try {
       await AppStore.instance.setWaterGoalMl(ml);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
@@ -2444,6 +2444,7 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
             onPressed: _savingBudgets
                 ? null
                 : () async {
+                    final nav = Navigator.of(context);
                     setState(() => _savingBudgets = true);
                     try {
                       await AppStore.instance.saveMealKcalBudgets({
@@ -2451,7 +2452,7 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
                       });
                       if (!context.mounted) return;
                       if (widget.initialSlide == 1) {
-                        Navigator.pop(context);
+                        nav.pop();
                       } else {
                         setState(() => _slide = 0);
                       }

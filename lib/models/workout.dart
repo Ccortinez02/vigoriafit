@@ -8,7 +8,7 @@ class Exercise {
   final String note;
   /// Descripción breve de cómo ejecutar el ejercicio correctamente.
   final String description;
-  /// Clave de la ilustración en assets/exercises/<pose>.png.
+  /// Clave de la ilustración en assets/exercises/`pose`.png.
   final String pose;
   /// Condiciones/lesiones con las que conviene evitar o adaptar.
   /// Orientativo, no reemplaza a un profesional de la salud.

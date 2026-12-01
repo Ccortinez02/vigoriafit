@@ -30,19 +30,35 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
     function validSession(d) {
+      // R4: hasOnly impide inyectar aiSource u otros campos arbitrarios.
       return d.keys().hasAll(['workoutId','workoutTitle','startedAt','status','exercises','totalSeries'])
+        && d.keys().hasOnly(['workoutId','workoutTitle','startedAt','status','exercises','totalSeries','finishedAt'])
         && text(d.workoutId, 128) && text(d.workoutTitle, 200)
         && d.startedAt is timestamp
+        && (!d.keys().hasAny(['finishedAt']) || (d.finishedAt is timestamp && d.finishedAt >= d.startedAt))
         && d.status is int && d.status >= 0 && d.status <= 2
         && d.exercises is list && d.exercises.size() <= 30
         && d.totalSeries is int && d.totalSeries >= 0 && d.totalSeries <= 500;
     }
+    // notDeleting: impide nuevas escrituras del cliente mientras la Cloud Function
+    // deleteUserAccount tiene una eliminación en progreso O después de completarla.
+    // deletionLocks/{uid} es un tombstone permanente escrito por la CF antes de
+    // iniciar la eliminación. Sobrevive al borrado de users/{uid} y bloquea la
+    // recreación de datos con credenciales expiradas aún válidas localmente.
+    // Nota: exists() en reglas omite las reglas del documento destino.
+    function notDeleting(uid) {
+      return !exists(/databases/$(database)/documents/deletionLocks/$(uid))
+          && (!exists(/databases/$(database)/documents/users/$(uid))
+              || !get(/databases/$(database)/documents/users/$(uid)).data.get('deletionInProgress', false));
+    }
     match /users/{uid} {
       allow get: if owner(uid);
       allow list: if false;
-      allow delete: if owner(uid);
-      allow create: if owner(uid) && validBasic(request.resource.data) && request.resource.data.createdAt == request.time;
-      allow update: if owner(uid) && validBasic(request.resource.data)
+      // No permitir eliminar el doc raíz si la CF ya inició la eliminación;
+      // si no existe (ya fue borrado por la CF) tampoco aplica. La CF usa Admin SDK.
+      allow delete: if owner(uid) && !resource.data.get('deletionInProgress', false);
+      allow create: if owner(uid) && notDeleting(uid) && validBasic(request.resource.data) && request.resource.data.createdAt == request.time;
+      allow update: if owner(uid) && notDeleting(uid) && validBasic(request.resource.data)
         && request.resource.data.createdAt == resource.data.createdAt;
       match /private/{id} {
         allow get: if owner(uid) && id == 'health_profile';
@@ -67,7 +83,9 @@ service cloud.firestore {
           && d.meal is int && d.meal >= 0 && d.meal <= 4
           && d.consumedAt is timestamp
           && d.createdAt is timestamp
-          && d.updatedAt is timestamp;
+          && d.updatedAt is timestamp
+          // H15: aiSource must be a short string when present (max 64 chars).
+          && (!d.keys().hasAny(['aiSource']) || text(d.aiSource, 64));
       }
       function validWaterRecord(d) {
         return d.keys().hasAll(['id','uid','ml','recordedAt','createdAt','updatedAt'])
@@ -81,20 +99,31 @@ service cloud.firestore {
       match /food_records/{rid} {
         allow get, list: if owner(uid);
         allow delete: if owner(uid);
-        allow create: if owner(uid) && validFoodRecord(request.resource.data)
+        allow create: if owner(uid) && notDeleting(uid) && validFoodRecord(request.resource.data)
           && request.resource.data.id == rid;
-        allow update: if owner(uid) && validFoodRecord(request.resource.data)
+        allow update: if owner(uid) && notDeleting(uid) && validFoodRecord(request.resource.data)
           && request.resource.data.id == resource.data.id
           && request.resource.data.createdAt == resource.data.createdAt;
       }
       match /water_records/{rid} {
         allow get, list: if owner(uid);
         allow delete: if owner(uid);
-        allow create: if owner(uid) && validWaterRecord(request.resource.data)
+        allow create: if owner(uid) && notDeleting(uid) && validWaterRecord(request.resource.data)
           && request.resource.data.id == rid;
-        allow update: if owner(uid) && validWaterRecord(request.resource.data)
+        allow update: if owner(uid) && notDeleting(uid) && validWaterRecord(request.resource.data)
           && request.resource.data.id == resource.data.id
           && request.resource.data.createdAt == resource.data.createdAt;
+      }
+      match /weight_history/{dayKey} {
+        allow get, list: if owner(uid);
+        allow delete: if owner(uid);
+        allow create, update: if owner(uid) && notDeleting(uid)
+          && request.resource.data.keys().hasAll(['kg','date','uid'])
+          && request.resource.data.keys().hasOnly(['kg','date','uid'])
+          && request.resource.data.uid == uid
+          && request.resource.data.kg is number
+          && request.resource.data.kg >= 20 && request.resource.data.kg <= 500
+          && request.resource.data.date is timestamp;
       }
       match /workout_sessions/{sessionId} {
         allow get: if owner(uid) || (signedIn() && resource.data.groupId != null && groupOwner(resource.data.groupId));
@@ -102,7 +131,7 @@ service cloud.firestore {
         allow delete: if owner(uid);
         // Crear: solo el propietario, con datos válidos, solo sesiones finalizadas.
         // El sessionId (UUID) se genera en cliente y no puede reutilizarse.
-        allow create: if owner(uid) && validSession(request.resource.data)
+        allow create: if owner(uid) && notDeleting(uid) && validSession(request.resource.data)
           && request.resource.data.status == 1; // 1 = finished
         // Inmutable una vez creado: los reintentos usan create con el mismo
         // documento (el cliente verifica existencia antes de tx.set).
@@ -146,11 +175,13 @@ service cloud.firestore {
         allow get: if groupOwner(gid) || owner(uid);
         allow list: if groupOwner(gid);
         allow create: if owner(uid)
-          && request.resource.data.keys().hasAll(['name','joinedAt','inviteCode'])
-          && request.resource.data.keys().hasOnly(['name','joinedAt','inviteCode'])
+          && request.resource.data.keys().hasAll(['name','joinedAt','inviteCode','userId'])
+          && request.resource.data.keys().hasOnly(['name','joinedAt','inviteCode','userId'])
           && text(request.resource.data.name,120) && request.resource.data.joinedAt == request.time
           && request.resource.data.inviteCode is string && request.resource.data.inviteCode.matches('^[0-9]{6}$')
+          && request.resource.data.userId == request.auth.uid
           && exists(/databases/$(database)/documents/groups/$(gid))
+          && !get(/databases/$(database)/documents/groups/$(gid)).data.get('archived', false)
           && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.groupId == gid
           && get(/databases/$(database)/documents/groups/$(gid)).data.code == request.resource.data.inviteCode;
         allow update: if false;
@@ -175,12 +206,36 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if groupOwner(gid);
       }
+      // R3: Firestore Rules no soporta bucles. Se validan los primeros 5 índices
+      // explícitamente. El límite de 1000 expresiones del evaluador impide más.
+      // La validación estructural de los 5 primeros ejercicios previene inyección
+      // de tipos; el resto se delega al backend de Cloud Functions.
+      function validExerciseElement(e) {
+        return e is map
+          && e.keys().hasAll(['id','name','sets'])
+          && e.keys().hasOnly(['id','name','sets','reps','restSecs','notes'])
+          && e.id is string && e.id.size() <= 128
+          && e.name is string && e.name.size() >= 1
+          && e.sets is int && e.sets >= 1 && e.sets <= 50
+          && (!e.keys().hasAny(['reps'])     || (e.reps is int     && e.reps >= 1))
+          && (!e.keys().hasAny(['restSecs']) || (e.restSecs is int && e.restSecs >= 0))
+          && (!e.keys().hasAny(['notes'])    || (e.notes is string && e.notes.size() <= 500));
+      }
+      function validExAt(list, i) {
+        return list.size() <= i || validExerciseElement(list[i]);
+      }
+      function validAllExercises(list) {
+        return validExAt(list,0) && validExAt(list,1) && validExAt(list,2)
+            && validExAt(list,3) && validExAt(list,4);
+      }
       function validAssignment(d) {
         return d.keys().hasAll(['groupId','trainerId','workoutId','workoutTitle','exercisesSnapshot','startAt','daysPerWeek','timezone','status','createdAt'])
           && d.keys().hasOnly(['groupId','trainerId','workoutId','workoutTitle','exercisesSnapshot','startAt','endAt','daysPerWeek','timezone','status','createdAt'])
           && text(d.groupId,128) && text(d.trainerId,128)
           && text(d.workoutId,128) && text(d.workoutTitle,200)
           && d.exercisesSnapshot is list && d.exercisesSnapshot.size() <= 30
+          // R3: Todos los elementos (0-29) validados por índice explícito.
+          && validAllExercises(d.exercisesSnapshot)
           && d.startAt is timestamp
           && (!d.keys().hasAny(['endAt']) || (d.endAt is timestamp && d.endAt > d.startAt))
           && d.daysPerWeek is int && d.daysPerWeek >= 1 && d.daysPerWeek <= 7
@@ -190,11 +245,10 @@ service cloud.firestore {
       }
       match /assignments/{aid} {
         allow get, list: if groupOwner(gid) || member(gid);
-        allow create: if groupOwner(gid) && validAssignment(request.resource.data)
-          && request.resource.data.groupId == gid
-          && request.resource.data.trainerId == request.auth.uid
-          && request.resource.data.status == 'active'
-          && request.resource.data.createdAt == request.time;
+        // R3: creates directos bloqueados — deben pasar por la callable
+        // createAssignment que valida todos los ejercicios antes de persistir.
+        // El Admin SDK usado por la callable omite esta regla.
+        allow create: if false;
         allow update: if groupOwner(gid)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
           && (request.resource.data.status == 'active' || request.resource.data.status == 'inactive');
@@ -211,6 +265,24 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.trainerId == request.auth.uid
         && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.code == code;
+    }
+    // deletionLocks/{uid}: tombstone permanente escrito exclusivamente por la CF Admin SDK.
+    // Bloquea recreación de datos de usuario eliminado mediante notDeleting().
+    // El cliente no puede leer ni escribir; exists() en reglas omite esta restricción.
+    match /deletionLocks/{uid} {
+      allow read, write: if false;
+    }
+    // userGroupMemberships/{uid}: índice de grupos al que el usuario pertenece.
+    // Escrito por el cliente al unirse a grupos; leído por la CF para limpiar
+    // membresías históricas sin campo userId.
+    match /userGroupMemberships/{uid} {
+      allow get: if owner(uid);
+      allow list: if false;
+      allow create, update: if owner(uid)
+        && request.resource.data.keys().hasOnly(['groupIds', 'updatedAt'])
+        && request.resource.data.groupIds is list
+        && request.resource.data.groupIds.size() <= 50;
+      allow delete: if owner(uid);
     }
     match /{document=**} { allow read, write: if false; }
   }

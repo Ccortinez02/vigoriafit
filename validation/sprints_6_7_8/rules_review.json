@@ -1,0 +1,24 @@
+{
+  "score": 2,
+  "summary": "49 pruebas de reglas pasan en Firestore Emulator. El aislamiento por UID/propietario está cubierto en esos casos; el flujo de borrado completo no está soportado por las reglas actuales y persiste validación incompleta de payloads. Evaluación local, no de reglas desplegadas.",
+  "findings": [
+    {
+      "check": "Business Logic vs. Rules",
+      "severity": "major",
+      "issue": "El alumno no puede eliminar sus completions; grupos e invitaciones no permiten delete. deleteAccount omite esas rutas y no existe un flujo de servidor acreditado que complete el borrado.",
+      "recommendation": "Definir política de grupos con terceros y implementar un borrado autorizado y reintentable; comprobar ausencia de residuos con cuentas demo. No abrir permisos indiscriminados."
+    },
+    {
+      "check": "Type Safety / Storage Abuse",
+      "severity": "minor",
+      "issue": "aiSource está en hasOnly pero no tiene validación de tipo ni tamaño; listas y mapas de exercises/snapshot tienen validación parcial.",
+      "recommendation": "Añadir casos adversariales antes de endurecer tipos, tamaños y campos admitidos, preservando payloads legítimos."
+    },
+    {
+      "check": "Authority Source / Business Logic vs. Rules",
+      "severity": "moderate",
+      "issue": "La UI habilita entrenador por email mientras las reglas exigen claim trainer. No es una elevación de permisos del backend, pero puede presentar acciones que serán rechazadas.",
+      "recommendation": "Unificar la fuente de autoridad y probar cuentas sintéticas con/sin claim."
+    }
+  ]
+}

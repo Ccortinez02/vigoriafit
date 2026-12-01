@@ -352,7 +352,7 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
       throw const AiException(AiError.invalidResponse, 'item not an object');
     }
     final name = item['name'];
-    if (name == null || name is! String) {
+    if (name == null || name is! String || name.trim().isEmpty) {
       throw const AiException(AiError.invalidResponse, 'missing name');
     }
     final qtyRaw = item['qty'];
@@ -360,17 +360,20 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
       throw const AiException(AiError.invalidResponse, 'invalid qty type');
     }
     final qty = qtyRaw.toDouble();
-    if (qty <= 0) {
+    if (!qty.isFinite || qty <= 0) {
       throw const AiException(AiError.invalidResponse, 'qty must be > 0');
     }
     final unit = (item['unit'] ?? 'g').toString();
+    if (!['g', 'ml', 'unidad'].contains(unit)) {
+      throw const AiException(AiError.invalidResponse, 'unsupported unit');
+    }
 
     double? safeNum(String key) {
       final v = item[key];
       if (v == null) return null;
       if (v is! num) throw const AiException(AiError.invalidResponse, 'invalid numeric field');
       final d = v.toDouble();
-      if (d < 0) throw const AiException(AiError.invalidResponse, 'negative nutrient value');
+      if (!d.isFinite || d < 0) throw const AiException(AiError.invalidResponse, 'negative nutrient value');
       return d;
     }
 
@@ -378,6 +381,16 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
     final protein = safeNum('protein');
     final carbs   = safeNum('carbs');
     final fat     = safeNum('fat');
+
+    // Sanity: kcal absolute cap (pure fat ≈ 9 kcal/g; nothing realistic exceeds
+    // 9000 kcal for a single food item in any reasonable serving).
+    if (kcal != null && kcal > 9000) {
+      throw const AiException(AiError.invalidResponse, 'kcal > 9000: disproportionate');
+    }
+    // Density cap for measured units: even pure fat is <9.5 kcal/g.
+    if (kcal != null && (unit == 'g' || unit == 'ml') && kcal > qty * 10) {
+      throw const AiException(AiError.invalidResponse, 'kcal density > 10 kcal/unit: disproportionate');
+    }
 
     final catalogMatch = _matchCatalog(name);
     proposals.add(FoodProposal(

@@ -3,10 +3,10 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/workouts.dart';
+import '../models/exercise_log.dart';
 import '../models/profile.dart';
 import '../models/workout.dart';
 import '../models/workout_session.dart';
@@ -47,6 +47,10 @@ class WorkoutSessionService extends ChangeNotifier {
 
   // Guard contra doble operación simultánea
   bool _operationInProgress = false;
+
+  // Generación de sesión: se incrementa en clearForUser() para invalidar
+  // respuestas asíncronas de sesiones previas antes de que escriban en _history.
+  int _sessionGeneration = 0;
 
   WorkoutSession? get activeSession => _active;
   List<WorkoutSession> get history => List.unmodifiable(_history);
@@ -117,6 +121,7 @@ class WorkoutSessionService extends ChangeNotifier {
 
   /// Limpia estado al cerrar sesión o cambiar de cuenta.
   void clearForUser() {
+    _sessionGeneration++;
     _active = null;
     _history = [];
     _syncState = SessionSyncState.local;
@@ -320,6 +325,7 @@ class WorkoutSessionService extends ChangeNotifier {
     FirebaseFirestore db, {
     DocumentSnapshot? after,
   }) async {
+    final gen = _sessionGeneration;
     try {
       var q = db
           .collection('users')
@@ -330,9 +336,10 @@ class WorkoutSessionService extends ChangeNotifier {
           .limit(30);
       if (after != null) q = q.startAfterDocument(after);
       final snap = await q.get();
+      // Guard: sesión cambió mientras esperábamos la respuesta de red.
+      if (gen != _sessionGeneration) return;
       for (final doc in snap.docs) {
-        final remote = WorkoutSession.fromMap(
-            {...doc.data(), 'id': doc.id, 'uid': uid, 'ss': SessionSyncState.confirmed.index});
+        final remote = WorkoutSession.fromFirestoreMap(doc.id, uid, doc.data());
         final i = _history.indexWhere((s) => s.id == remote.id);
         if (i >= 0) {
           _history[i] = remote;
@@ -540,6 +547,39 @@ class WorkoutSessionService extends ChangeNotifier {
           'finishedAt': Timestamp.fromDate(s.finishedAt!),
         'totalSeries': s.totalDoneSeries,
       };
+
+  /// Extrae el historial de cargas por ejercicio desde sesiones completadas.
+  ///
+  /// Devuelve un mapa nombre → lista cronológica de ExerciseWeightEntry.
+  /// Solo considera sesiones finalizadas (no canceladas).
+  /// Por sesión y ejercicio se toma la carga máxima completada como valor
+  /// representativo; una sesión sin series completadas con carga se omite.
+  static Map<String, List<ExerciseWeightEntry>> extractExerciseWeights(
+    List<WorkoutSession> sessions,
+  ) {
+    final result = <String, List<ExerciseWeightEntry>>{};
+    final sorted = sessions.where((s) => s.isFinished).toList()
+      ..sort((a, b) =>
+          (a.finishedAt ?? a.startedAt).compareTo(b.finishedAt ?? b.startedAt));
+    for (final session in sorted) {
+      final date = session.finishedAt ?? session.startedAt;
+      for (final ex in session.exercises) {
+        final done = ex.series
+            .where((s) =>
+                s.status == SeriesStatus.done &&
+                s.loadKg != null &&
+                s.loadKg! > 0)
+            .toList();
+        if (done.isEmpty) continue;
+        final maxKg = done.map((s) => s.loadKg!).reduce((a, b) => a > b ? a : b);
+        result.putIfAbsent(ex.exerciseName, () => []).add(
+          ExerciseWeightEntry(date, maxKg,
+              sets: done.length, reps: done.first.reps),
+        );
+      }
+    }
+    return result;
+  }
 
   @override
   void dispose() {
