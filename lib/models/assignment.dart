@@ -136,8 +136,9 @@ class Assignment {
   /// Parsea el string de series del catálogo ("3 x 15", "40 seg", "4 vueltas")
   /// y devuelve el número de series como entero 1–50 y, cuando aplica, las reps.
   static ({int sets, int? reps}) _parseSetsStr(String setsStr) {
-    // "3 x 15" → sets:3, reps:15
-    final nxm = RegExp(r'^(\d+)\s*[xX]\s*(\d+)').firstMatch(setsStr);
+    // "3 x 15", "4 x 8-10", "3 x 12 c/pierna" → sets:3/4, reps:15/8/12
+    // Excluye patrones con unidad de tiempo tras el segundo número: "3 x 30 seg", "3 x 25 seg c/lado"
+    final nxm = RegExp(r'^(\d+)\s*[xX]\s*(\d+)(?!\s*(?:seg|min|sec))', caseSensitive: false).firstMatch(setsStr);
     if (nxm != null) {
       final s = int.parse(nxm.group(1)!).clamp(1, 50);
       final r = int.parse(nxm.group(2)!);
@@ -177,7 +178,7 @@ class Assignment {
           'name': e.name,
           'sets': parsed.sets,
           if (parsed.reps != null) 'reps': parsed.reps,
-          if (e.restSeconds > 0) 'restSecs': e.restSeconds,
+          'restSecs': e.restSeconds,
           if (e.note.isNotEmpty) 'notes': e.note,
           'setsStr': e.sets,
           'trackingType': e.trackingType.index,

@@ -449,8 +449,13 @@ void main() {
       final snap = Assignment.exerciseSnapshotFrom(exercises);
       expect(snap, hasLength(1));
       expect(snap.first['name'], 'Press banca');
-      expect(snap.first['sets'], '4x8');
-      expect(snap.first['restSeconds'], 90);
+      // sets es int (contrato CF/Rules); setsStr preserva el texto original
+      expect(snap.first['sets'], 4);
+      expect(snap.first['reps'], 8);
+      expect(snap.first['setsStr'], '4x8');
+      // restSecs siempre presente (incluso cuando = 0) para round-trip fiel
+      expect(snap.first['restSecs'], 90);
+      expect(snap.first.containsKey('restSeconds'), isFalse);
     });
   });
 
