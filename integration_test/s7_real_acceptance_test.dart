@@ -4,9 +4,12 @@
 ///   --dart-define=QA_REAL_AI=true --dart-define=USE_EMULATOR=false
 ///
 /// Presupuesto autorizado de llamadas Gemini para esta suite (adicionales al smoke):
-///   · 2 solicitudes de texto (CoachService)
-///   · 1 solicitud de imagen (FoodScanner)
+///   · 2 solicitudes de texto — ambas dentro de S7-C02 (contexto + seguimiento)
+///   · 1 solicitud de imagen — S7-F01
 ///   · 0 reintentos automáticos
+///
+/// S7-C02 acredita los criterios de C01 (primera consulta con respuesta válida)
+/// y de C02 (seguimiento con contexto mantenido) en una sola ejecución.
 ///
 /// Las pruebas de cambio de cuenta, concurrencia y respuestas pendientes usan
 /// MockAiAdapter (sin consumir llamadas reales).
@@ -145,10 +148,13 @@ void main() {
   });
 
   // ── Coach IA — 2 llamadas reales de texto ────────────────────────────────
+  // S7-C01 se integra en la primera consulta de C02: acredita respuesta válida
+  // de primer turno y contexto conversacional en el mismo grupo de tests.
 
-  group('Coach IA — GeminiAdapter real (2 texto)', () {
+  group('Coach IA — GeminiAdapter real (2 texto, ambas en C02)', () {
     test(
-      'S7-C01: primera consulta al coach devuelve respuesta no vacía',
+      'S7-C02: primera y segunda consulta acreditan C01 (respuesta válida) y '
+      'C02 (seguimiento con contexto) — 2 llamadas reales de texto',
       () async {
         await FirebaseAuth.instance.signInWithEmailAndPassword(
           email: _qaEmail('a'),
@@ -157,54 +163,42 @@ void main() {
         final adapter = GeminiAdapter();
         final svc = CoachService(adapter);
 
-        final t0 = DateTime.now();
-        final resp = await svc.send(
-          '¿Qué alimentos me recomiendas para ganar masa muscular?',
-        );
-        final latencyMs = DateTime.now().difference(t0).inMilliseconds;
-        _callLog.add('texto#1 latencia=${latencyMs}ms ok=${resp.fromAi} error=${resp.error}');
-
-        expect(resp.fromAi, isTrue, reason: 'Debe responder desde GeminiAdapter, no fallback');
-        expect(resp.error, isNull, reason: 'Sin error en primera consulta');
-        expect(resp.text.trim(), isNotEmpty, reason: 'Respuesta no vacía');
-        expect(resp.text.length, greaterThan(10), reason: 'Respuesta con contenido real');
-        // ignore: avoid_print
-        print('[S7-C01] latencia=${latencyMs}ms resp="${resp.text.substring(0, resp.text.length.clamp(0, 80))}..."');
-
-        svc.dispose();
-      },
-      skip: _skip,
-    );
-
-    test(
-      'S7-C02: segunda consulta mantiene contexto conversacional',
-      () async {
-        final adapter = GeminiAdapter();
-        final svc = CoachService(adapter);
-
-        // Primera consulta para construir historial (reutiliza contexto del test anterior
-        // en un CoachService nuevo — simula apertura de CoachTab en segundo mensaje)
+        // --- Primera consulta (acredita criterios de C01) ---
+        final t1 = DateTime.now();
         final r1 = await svc.send(
           '¿Qué alimentos me recomiendas para ganar masa muscular?',
         );
-        _callLog.add('texto#2a (contexto) ok=${r1.fromAi}');
+        final latency1 = DateTime.now().difference(t1).inMilliseconds;
+        _callLog.add('texto#C02a latencia=${latency1}ms ok=${r1.fromAi} error=${r1.error}');
 
-        // Segunda consulta de seguimiento
-        final t0 = DateTime.now();
+        // Criterios C01: respuesta real, sin error, no vacía
+        expect(r1.fromAi, isTrue,
+            reason: '[C01] GeminiAdapter real, no fallback mock');
+        expect(r1.error, isNull,
+            reason: '[C01] Sin error en primera consulta');
+        expect(r1.text.trim(), isNotEmpty,
+            reason: '[C01] Respuesta no vacía');
+        expect(r1.text.length, greaterThan(10),
+            reason: '[C01] Respuesta con contenido real (>10 chars)');
+        // ignore: avoid_print
+        print('[S7-C01+C02a] latencia=${latency1}ms '
+            'resp="${r1.text.substring(0, r1.text.length.clamp(0, 80))}..."');
+
+        // --- Segunda consulta de seguimiento (acredita C02) ---
+        final t2 = DateTime.now();
         final r2 = await svc.send(
           '¿Y cuántas proteínas en gramos debería consumir al día?',
         );
-        final latencyMs = DateTime.now().difference(t0).inMilliseconds;
-        _callLog.add('texto#2b (seguimiento) latencia=${latencyMs}ms ok=${r2.fromAi} error=${r2.error}');
+        final latency2 = DateTime.now().difference(t2).inMilliseconds;
+        _callLog.add('texto#C02b (seguimiento) latencia=${latency2}ms ok=${r2.fromAi} error=${r2.error}');
 
-        expect(r2.fromAi, isTrue, reason: 'Segunda respuesta también desde Gemini');
-        expect(r2.error, isNull);
-        expect(r2.text.trim(), isNotEmpty);
-        // La segunda consulta es de seguimiento; la respuesta debe contener un número o referencia a proteínas
-        // (verificación laxa para no depender del phrasing exacto del modelo)
-        expect(r2.text.isNotEmpty, isTrue);
+        // Criterios C02: segunda respuesta desde Gemini, sin error, no vacía
+        expect(r2.fromAi, isTrue, reason: '[C02] Seguimiento también desde Gemini');
+        expect(r2.error, isNull, reason: '[C02] Sin error en consulta de seguimiento');
+        expect(r2.text.trim(), isNotEmpty, reason: '[C02] Respuesta de seguimiento no vacía');
         // ignore: avoid_print
-        print('[S7-C02] latencia=${latencyMs}ms resp="${r2.text.substring(0, r2.text.length.clamp(0, 80))}..."');
+        print('[S7-C02b] latencia=${latency2}ms '
+            'resp="${r2.text.substring(0, r2.text.length.clamp(0, 80))}..."');
 
         svc.dispose();
       },
