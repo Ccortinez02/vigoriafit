@@ -261,7 +261,13 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _restoreAccount(AccountIdentity? user, int epoch) async {
     try {
-      await _updateReminders(cancelOnly: true);
+      // Notifications are a secondary service; failures must never block profile
+      // recovery. R8 stripping TypeToken signatures causes crashes here on release.
+      try {
+        await _updateReminders(cancelOnly: true);
+      } catch (notifErr) {
+        debugPrint('[_restoreAccount] _updateReminders no-fatal: $notifErr');
+      }
       if (epoch != _epoch) return;
       if (user != null) {
         final storage = await SharedPreferences.getInstance();
