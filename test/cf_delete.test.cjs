@@ -160,8 +160,9 @@ before(async () => {
 });
 
 after(async () => {
+  // env.cleanup() cierra las conexiones de rules-unit-testing.
+  // No eliminar admin.app() porque cf_http.test.cjs reutiliza el mismo proceso.
   await env?.cleanup();
-  if (admin.apps.length) await admin.app().delete();
 });
 
 test('CF-delete: seed alumno — 31 docs creados (10 food + 10 water + 10 weight + 1 user)', async () => {

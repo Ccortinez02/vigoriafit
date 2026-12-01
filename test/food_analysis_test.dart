@@ -160,6 +160,82 @@ void main() {
     });
   });
 
+  group('Validación de nutrientes negativos y desproporcionados', () {
+    test('protein negativo lanza invalidResponse', () {
+      expect(
+        () => parse('{"items":[{"name":"X","qty":100,"unit":"g","protein":-5}]}'),
+        throwsA(isA<AiException>().having((e) => e.kind, 'kind', AiError.invalidResponse)),
+      );
+    });
+
+    test('carbs negativo lanza invalidResponse', () {
+      expect(
+        () => parse('{"items":[{"name":"X","qty":100,"unit":"g","carbs":-1}]}'),
+        throwsA(isA<AiException>().having((e) => e.kind, 'kind', AiError.invalidResponse)),
+      );
+    });
+
+    test('fat negativo lanza invalidResponse', () {
+      expect(
+        () => parse('{"items":[{"name":"X","qty":100,"unit":"g","fat":-0.5}]}'),
+        throwsA(isA<AiException>().having((e) => e.kind, 'kind', AiError.invalidResponse)),
+      );
+    });
+
+    test('protein con tipo incorrecto (string) lanza invalidResponse', () {
+      expect(
+        () => parse('{"items":[{"name":"X","qty":100,"unit":"g","protein":"alta"}]}'),
+        throwsA(isA<AiException>().having((e) => e.kind, 'kind', AiError.invalidResponse)),
+      );
+    });
+
+    test('kcal desproporcionado absoluto (>9000) lanza invalidResponse', () {
+      // Ningún alimento en ningún tamaño de porción supera 9000 kcal
+      expect(
+        () => parse('{"items":[{"name":"Mantequilla","qty":1000,"unit":"g","kcal":9001}]}'),
+        throwsA(isA<AiException>().having((e) => e.kind, 'kind', AiError.invalidResponse)),
+      );
+    });
+
+    test('kcal densidad > 10 kcal/g lanza invalidResponse (pura grasa ≈ 9 kcal/g)', () {
+      // 1000 kcal en 50g implica 20 kcal/g — físicamente imposible
+      expect(
+        () => parse('{"items":[{"name":"Pollo","qty":50,"unit":"g","kcal":1000}]}'),
+        throwsA(isA<AiException>().having((e) => e.kind, 'kind', AiError.invalidResponse)),
+      );
+    });
+
+    test('kcal al límite aceptable (9 kcal/g × 100g = 900) no lanza', () {
+      // Aceite de oliva: ~100g × 9 kcal/g = 900 kcal — válido
+      final result = parse(
+        '{"items":[{"name":"Aceite oliva","qty":100,"unit":"g","kcal":900}]}',
+      );
+      expect(result.proposals, hasLength(1));
+      expect(result.proposals.first.kcalEstimated, 900);
+    });
+
+    test('kcal desproporcionado no aplica para unidad (sin referencia de masa)', () {
+      // Para 'unidad' no hay referencia de densidad; 2000 kcal en 1 unidad se acepta
+      final result = parse(
+        '{"items":[{"name":"Torta entera","qty":1,"unit":"unidad","kcal":2000}]}',
+      );
+      expect(result.proposals, hasLength(1));
+    });
+
+    // S7-E08: Parser devuelve fromCatalog=true con valores AI; la UI (tras el fix)
+    // debe mostrar valores del catálogo para consistencia con el guardado.
+    test('S7-E08: match de catálogo devuelve fromCatalog=true (kcalEstimated es del AI, no catálogo)', () {
+      const raw = '{"items":[{"name":"pollo","qty":200,"unit":"g","kcal":200,"protein":20}]}';
+      final result = parse(raw);
+      final proposal = result.proposals.first;
+      expect(proposal.fromCatalog, isTrue);
+      expect(proposal.catalogId, 'pollo_pechuga_cocida');
+      // El parser conserva el valor AI estimado; la UI corrige en preview
+      expect(proposal.kcalEstimated, 200.0);
+      // El catálogo tiene 165 kcal/100g → 330 para 200g; la UI mostrará esto (no 200)
+    });
+  });
+
   group('MockAiAdapter', () {
     test('sin error retorna foodResponse predeterminado', () async {
       final mock = MockAiAdapter();

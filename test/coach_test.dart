@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vigoriafit/services/ai_adapter.dart';
 import 'package:vigoriafit/services/coach_service.dart';
@@ -215,8 +217,6 @@ void main() {
 
   group('Privacidad del contexto enviado al proveedor', () {
     test('systemPrompt no incluye etiquetas de campos de salud del usuario', () {
-      // El systemPrompt define el rol del coach.
-      // Los datos del usuario se pasan en el contexto dinámico (sin condiciones ni alergias).
       final prompt = CoachService.systemPromptForTest;
       expect(prompt, isNot(contains('Condiciones de salud:')));
       expect(prompt, isNot(contains('Alergias:')));
@@ -225,10 +225,217 @@ void main() {
     });
 
     test('errorLabel de blocked es explícito (no habla de coach IA)', () {
-      // La UI muestra este texto — no debe revelar info interna
       final label = CoachService.errorLabel(AiError.blocked);
       expect(label, isNotEmpty);
       expect(label, contains('pude responder'));
     });
   });
+
+  group('Aislamiento de sesión (cambio de cuenta A → B)', () {
+    test('clearHistory invalida request pendiente de sesión anterior', () async {
+      // Escenario:
+      // 1. Usuario A envía solicitud (pendiente con delay)
+      // 2. Se produce cambio de cuenta → clearHistory() en el mismo servicio
+      // 3. Respuesta llega → debe ser descartada (texto vacío)
+      // 4. Nueva sesión B envía solicitud → recibe respuesta limpia
+      final mock = MockAiAdapter(
+        delay: const Duration(milliseconds: 50),
+        chatResponse: 'Respuesta para A',
+      );
+      final svc = CoachService(mock);
+
+      // Paso 1: A envía
+      final pendingA = svc.send('Sesión A: consulta');
+
+      // Paso 2: cambio de cuenta (clearHistory invalida pendingA)
+      svc.clearHistory();
+
+      // Paso 3: respuesta de A descartada
+      final respA = await pendingA;
+      expect(respA.text, isEmpty,
+          reason: 'clearHistory debe descartar respuesta pendiente de sesión A');
+
+      // Paso 4: nuevo mensaje (sesión B) llega limpio, sin historial de A
+      mock.delay = Duration.zero;
+      mock.chatResponse = 'Respuesta para B';
+      final respB = await svc.send('Sesión B: consulta fresca');
+      expect(respB.text, 'Respuesta para B');
+      expect(respB.fromAi, isTrue);
+
+      svc.dispose();
+    });
+
+    test('historial de A no contamina sesión B: capturingAdapter verifica messages', () async {
+      // Verifica que después de clearHistory el historial enviado al adaptador
+      // quede vacío (no hay residuo de la sesión anterior).
+      final adapter = CapturingAdapter();
+      final svc = CoachService(adapter);
+
+      // Sesión A: dos turnos
+      await svc.send('A: mensaje 1');
+      await svc.send('A: mensaje 2');
+      expect(adapter.histories.last.length, 2,
+          reason: 'Después de 2 mensajes el historial tiene 2 entradas (1 par)');
+
+      // Cambio de cuenta
+      svc.clearHistory();
+
+      // Sesión B: primer mensaje debe llegar con historial vacío
+      await svc.send('B: primer mensaje');
+      expect(adapter.histories.last, isEmpty,
+          reason: 'Sesión B debe empezar con historial vacío tras clearHistory');
+
+      svc.dispose();
+    });
+
+    test('dispose durante A→B: servicio descartado no procesa nuevas solicitudes', () async {
+      final mock = MockAiAdapter(chatResponse: 'No debe verse');
+      final svcA = CoachService(mock);
+
+      // Sesión A descarta el servicio (simula navegación fuera de pantalla)
+      svcA.dispose();
+
+      // Envío después de dispose retorna texto vacío
+      final resp = await svcA.send('Consulta después de dispose');
+      expect(resp.text, isEmpty);
+      expect(resp.fromAi, isFalse);
+    });
+
+    test('A→B→A: cada instancia CoachService mantiene historial independiente', () async {
+      final adapterA = CapturingAdapter();
+      final adapterB = CapturingAdapter();
+      final svcA = CoachService(adapterA);
+      final svcB = CoachService(adapterB);
+
+      // A envía 2 mensajes
+      await svcA.send('A1');
+      await svcA.send('A2');
+
+      // B envía 1 mensaje
+      await svcB.send('B1');
+
+      // A tiene 2 pares de historial (4 mensajes: 2 user + 2 model)
+      // La última llamada de A tuvo historial de 2 (el par del primer mensaje)
+      expect(adapterA.histories.length, 2,
+          reason: 'A hizo 2 llamadas');
+      expect(adapterB.histories.length, 1,
+          reason: 'B hizo 1 llamada');
+
+      // El historial de B no tiene mensajes de A
+      expect(adapterB.histories.last.any((m) => m.text.contains('A1') || m.text.contains('A2')),
+          isFalse,
+          reason: 'Historial de B no debe contener mensajes de A');
+
+      svcA.dispose();
+      svcB.dispose();
+    });
+  });
+
+  group('Manejo de excepción inesperada y reintento', () {
+    test('excepción no-AiException → CoachResponse con texto de error, no crash', () async {
+      // Adaptador que lanza una excepción arbitraria
+      final svc = CoachService(_ThrowingAdapter(StateError('unexpected')));
+      final resp = await svc.send('Hola');
+      expect(resp.fromAi, isFalse);
+      expect(resp.text, isNotEmpty);
+      svc.dispose();
+    });
+
+    test('reintento exitoso después de fallo de red', () async {
+      final mock = _RetryAdapter(failFirst: AiError.noNetwork, thenReturn: 'Éxito después de red.');
+      final svc = CoachService(mock);
+      // Primer intento: noNetwork → fallback local
+      final first = await svc.send('Hola');
+      expect(first.error, AiError.noNetwork);
+      expect(first.fromAi, isFalse);
+      // Segundo intento: éxito
+      final second = await svc.send('Hola de nuevo');
+      expect(second.fromAi, isTrue);
+      expect(second.text, 'Éxito después de red.');
+      svc.dispose();
+    });
+
+    test('clearHistory durante solicitud pendiente → respuesta descartada', () async {
+      final mock = MockAiAdapter(
+        delay: const Duration(milliseconds: 50),
+        chatResponse: 'Respuesta de cuenta anterior',
+      );
+      final svc = CoachService(mock);
+      final pending = svc.send('Sesión anterior');
+      // Simula cambio de sesión/cuenta: clearHistory invalida el request pendiente
+      svc.clearHistory();
+      final result = await pending;
+      expect(result.text, isEmpty, reason: 'clearHistory debe descartar respuesta pendiente');
+      svc.dispose();
+    });
+
+    test('dispose durante solicitud → respuesta descartada, no setState crash', () async {
+      final mock = MockAiAdapter(
+        delay: const Duration(milliseconds: 50),
+        chatResponse: 'Respuesta tardía',
+      );
+      final svc = CoachService(mock);
+      final pending = svc.send('Pregunta');
+      svc.dispose();
+      final result = await pending;
+      expect(result.text, isEmpty);
+    });
+
+    test('doble toque: segunda solicitud cancela primera, solo segunda retorna texto', () async {
+      final mock = MockAiAdapter(
+        delay: const Duration(milliseconds: 30),
+        chatResponse: 'Respuesta correcta',
+      );
+      final svc = CoachService(mock);
+      final first  = svc.send('Primera');
+      final second = svc.send('Segunda');
+      final r1 = await first;
+      final r2 = await second;
+      expect(r1.text, isEmpty, reason: 'Primera solicitud cancelada por segunda');
+      expect(r2.text, 'Respuesta correcta');
+      svc.dispose();
+    });
+  });
+}
+
+// ── Adaptadores auxiliares para pruebas ────────────────────────────────────────
+
+class _ThrowingAdapter implements AiAdapter {
+  final Object _error;
+  _ThrowingAdapter(this._error);
+
+  @override
+  bool get isConfigured => true;
+
+  @override
+  Future<String> chat(String s, List<ChatMessage> h, String m,
+      {String? requestId, Duration timeout = const Duration(seconds: 30)}) async {
+    throw _error;
+  }
+
+  @override
+  Future<FoodAnalysisResult> analyzeFood(Uint8List b, {String? requestId,
+      Duration timeout = const Duration(seconds: 45)}) async => throw _error;
+}
+
+class _RetryAdapter implements AiAdapter {
+  final AiError failFirst;
+  final String thenReturn;
+  int _calls = 0;
+  _RetryAdapter({required this.failFirst, required this.thenReturn});
+
+  @override
+  bool get isConfigured => true;
+
+  @override
+  Future<String> chat(String s, List<ChatMessage> h, String m,
+      {String? requestId, Duration timeout = const Duration(seconds: 30)}) async {
+    if (_calls == 0) { _calls++; throw AiException(failFirst); }
+    _calls++;
+    return thenReturn;
+  }
+
+  @override
+  Future<FoodAnalysisResult> analyzeFood(Uint8List b, {String? requestId,
+      Duration timeout = const Duration(seconds: 45)}) async => throw UnimplementedError();
 }

@@ -484,6 +484,14 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     final uid = _account?.uid;
     final db = _firestore;
     if (uid != null && db != null && gid != null) {
+      // Eliminar member doc antes del índice: la regla member(gid) usa
+      // exists(groups/{gid}/members/{uid}). Awaitar aquí garantiza que el
+      // servidor confirma la revocación antes de retornar. join_group_page.dart
+      // también elimina el doc vía TrainerService.leaveGroup antes de llamar
+      // a este método, por lo que el delete es idempotente (doc ya inexistente
+      // → no-op exitoso). Errores se propagan al caller.
+      await db.doc('groups/$gid/members/$uid').delete();
+      // Actualizar índice (best-effort, no afecta la revocación de acceso).
       db.collection('userGroupMemberships').doc(uid).update({
         'groupIds': FieldValue.arrayRemove([gid]),
         'updatedAt': FieldValue.serverTimestamp(),
