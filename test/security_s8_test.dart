@@ -449,8 +449,74 @@ void main() {
       final snap = Assignment.exerciseSnapshotFrom(exercises);
       expect(snap, hasLength(1));
       expect(snap.first['name'], 'Press banca');
-      expect(snap.first['sets'], '4x8');
-      expect(snap.first['restSeconds'], 90);
+      // sets es int (contrato CF/Rules); setsStr preserva el texto original
+      expect(snap.first['sets'], 4);
+      expect(snap.first['reps'], 8);
+      expect(snap.first['setsStr'], '4x8');
+      // restSecs siempre presente (incluso cuando = 0) para round-trip fiel
+      expect(snap.first['restSecs'], 90);
+      expect(snap.first.containsKey('restSeconds'), isFalse);
+    });
+
+    test('round-trip "40 seg" → sets extrae primer número, reps=null, setsStr preservado', () {
+      // "40 seg" no tiene patrón NxM → el regex ^(\d+) extrae 40 como sets
+      final snap = Assignment.exerciseSnapshotFrom([
+        const Exercise('Plancha', '40 seg', '', 'plank', [], 45, TrackingType.duration),
+      ]);
+      expect(snap.first['sets'], 40);
+      expect(snap.first.containsKey('reps'), isFalse);
+      expect(snap.first['setsStr'], '40 seg');
+      expect(snap.first['restSecs'], 45);
+    });
+
+    test('round-trip "3 x 30 seg" → negative lookahead impide parsear 30 como reps', () {
+      // "3 x 30 seg": el lookahead (?!\s*(?:seg|min|sec)) bloquea la captura de reps
+      final snap = Assignment.exerciseSnapshotFrom([
+        const Exercise('Mountain climbers', '3 x 30 seg', '', 'plank', [], 30, TrackingType.duration),
+      ]);
+      expect(snap.first['sets'], 3);
+      expect(snap.first.containsKey('reps'), isFalse,
+          reason: 'No debe parsear 30 como reps cuando va seguido de "seg"');
+      expect(snap.first['setsStr'], '3 x 30 seg');
+    });
+
+    test('round-trip "3 x 15" → sets=3 reps=15', () {
+      final snap = Assignment.exerciseSnapshotFrom([
+        const Exercise('Sentadillas', '3 x 15', '', 'squat', [], 60, TrackingType.reps),
+      ]);
+      expect(snap.first['sets'], 3);
+      expect(snap.first['reps'], 15);
+      expect(snap.first['setsStr'], '3 x 15');
+    });
+
+    test('round-trip "4 vueltas" → sets=4, reps=null', () {
+      // "4 vueltas" no tiene 'x' → el regex ^(\d+) extrae 4 como sets
+      final snap = Assignment.exerciseSnapshotFrom([
+        const Exercise('Circuito', '4 vueltas', '', '', [], 90, TrackingType.reps),
+      ]);
+      expect(snap.first['sets'], 4);
+      expect(snap.first.containsKey('reps'), isFalse);
+      expect(snap.first['setsStr'], '4 vueltas');
+    });
+
+    test('round-trip "AMRAP" → sets=1 (fallback), reps=null', () {
+      // "AMRAP" no tiene dígitos → fallback (sets:1, reps:null)
+      final snap = Assignment.exerciseSnapshotFrom([
+        const Exercise('Burpees', 'AMRAP', '', '', [], 0, TrackingType.reps),
+      ]);
+      expect(snap.first['sets'], 1);
+      expect(snap.first.containsKey('reps'), isFalse);
+      expect(snap.first['setsStr'], 'AMRAP');
+    });
+
+    test('round-trip restSecs=0 → siempre presente en snapshot', () {
+      // restSecs se incluye siempre aunque sea 0, para round-trip fiel
+      final snap = Assignment.exerciseSnapshotFrom([
+        const Exercise('Sprint', '5 x 10', '', '', [], 0, TrackingType.reps),
+      ]);
+      expect(snap.first['restSecs'], 0);
+      expect(snap.first.containsKey('restSecs'), isTrue,
+          reason: 'restSecs debe estar presente aunque sea 0');
     });
   });
 

@@ -133,22 +133,62 @@ class Assignment {
     return effectiveEnd.isBefore(minDate);
   }
 
+  /// Parsea el string de series del catálogo ("3 x 15", "40 seg", "4 vueltas")
+  /// y devuelve el número de series como entero 1–50 y, cuando aplica, las reps.
+  static ({int sets, int? reps}) _parseSetsStr(String setsStr) {
+    // "3 x 15", "4 x 8-10", "3 x 12 c/pierna" → sets:3/4, reps:15/8/12
+    // Excluye patrones con unidad de tiempo tras el segundo número: "3 x 30 seg", "3 x 25 seg c/lado"
+    // \b tras el segundo \d+ impide que el motor retroceda y capture un prefijo
+    // numérico (ej. "3" de "30") cuando el lookahead bloquea la captura completa.
+    final nxm = RegExp(r'^(\d+)\s*[xX]\s*(\d+)\b(?!\s*(?:seg|min|sec))', caseSensitive: false).firstMatch(setsStr);
+    if (nxm != null) {
+      final s = int.parse(nxm.group(1)!).clamp(1, 50);
+      final r = int.parse(nxm.group(2)!);
+      return (sets: s, reps: r > 0 ? r : null);
+    }
+    // "3 x 30 seg", "3 x AMRAP", "3 x 25 seg c/lado" → sets:3, reps:null
+    final nx = RegExp(r'^(\d+)\s*[xX]').firstMatch(setsStr);
+    if (nx != null) {
+      return (sets: int.parse(nx.group(1)!).clamp(1, 50), reps: null);
+    }
+    // "40 seg", "4 vueltas", "AMRAP" — primer número si existe
+    final n = RegExp(r'^(\d+)').firstMatch(setsStr);
+    if (n != null) {
+      return (sets: int.parse(n.group(1)!).clamp(1, 50), reps: null);
+    }
+    return (sets: 1, reps: null);
+  }
+
   /// Construye un snapshot de ejercicios a partir de la lista de [Exercise].
+  ///
+  /// Contrato acordado con la Cloud Function createAssignment y Firestore Rules:
+  /// - id (string, required): nombre del ejercicio como clave de catálogo
+  /// - name (string, required)
+  /// - sets (int, required): número de series extraído del string del catálogo
+  /// - reps (int, optional): repeticiones por serie cuando el formato lo indica
+  /// - restSecs (int, optional): descanso entre series en segundos
+  /// - notes (string, optional): nota del ejercicio
+  /// - setsStr (string, optional): texto original del catálogo ("3 x 15")
+  /// - trackingType (int, optional): índice del enum TrackingType
   static List<Map<String, dynamic>> exerciseSnapshotFrom(
     List<Exercise> exercises,
   ) =>
-      exercises
-          .map((e) => {
-                'name': e.name,
-                'sets': e.sets,
-                'note': e.note,
-                'restSeconds': e.restSeconds,
-                'trackingType': e.trackingType.index,
-              })
-          .toList();
+      exercises.map((e) {
+        final parsed = _parseSetsStr(e.sets);
+        return <String, dynamic>{
+          'id': e.name,
+          'name': e.name,
+          'sets': parsed.sets,
+          if (parsed.reps != null) 'reps': parsed.reps,
+          'restSecs': e.restSeconds,
+          if (e.note.isNotEmpty) 'notes': e.note,
+          'setsStr': e.sets,
+          'trackingType': e.trackingType.index,
+        };
+      }).toList();
 
   /// Construye una copia del [catalogWorkout] con los ejercicios del snapshot.
-  /// Usa el snapshot como fuente de verdad para sets/note/restSeconds/trackingType
+  /// Usa el snapshot como fuente de verdad para sets/notes/restSecs/trackingType
   /// y el catálogo para pose e ilustración (preserva las imágenes de ejercicio).
   Workout workoutFromSnapshot(Workout catalogWorkout) {
     final allCatalogExercises = Workouts.all
@@ -159,13 +199,21 @@ class Assignment {
       final catalogEx = allCatalogExercises
           .where((ex) => ex.name == name)
           .firstOrNull;
+      // setsStr preserva el texto original ("3 x 15"); si no existe (datos previos)
+      // se reconstruye desde sets y reps.
+      final setsStr = e['setsStr'] as String?
+          ?? (e['sets'] != null
+              ? (e['reps'] != null
+                  ? '${e['sets']} x ${e['reps']}'
+                  : '${e['sets']}')
+              : (e['sets'] as String? ?? ''));
       return Exercise(
         name,
-        e['sets'] as String? ?? '',
-        e['note'] as String? ?? '',
+        setsStr,
+        e['notes'] as String? ?? e['note'] as String? ?? '',
         catalogEx?.pose ?? 'stretch',
         catalogEx?.avoidConditions ?? const [],
-        (e['restSeconds'] as num?)?.toInt() ?? 60,
+        (e['restSecs'] as num?)?.toInt() ?? (e['restSeconds'] as num?)?.toInt() ?? 60,
         TrackingType.values[
           ((e['trackingType'] as int?) ?? 0)
               .clamp(0, TrackingType.values.length - 1)],

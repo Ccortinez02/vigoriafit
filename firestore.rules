@@ -31,14 +31,31 @@ service cloud.firestore {
     }
     function validSession(d) {
       // R4: hasOnly impide inyectar aiSource u otros campos arbitrarios.
+      // groupId: sesión grupal (con o sin asignación formal).
+      // assignmentId: solo presente junto a groupId; requiere integridad referencial.
+      // Sesiones personales: sin groupId ni assignmentId (compatibilidad total con rc8).
       return d.keys().hasAll(['workoutId','workoutTitle','startedAt','status','exercises','totalSeries'])
-        && d.keys().hasOnly(['workoutId','workoutTitle','startedAt','status','exercises','totalSeries','finishedAt'])
+        && d.keys().hasOnly(['workoutId','workoutTitle','startedAt','status','exercises','totalSeries','finishedAt','groupId','assignmentId'])
         && text(d.workoutId, 128) && text(d.workoutTitle, 200)
         && d.startedAt is timestamp
         && (!d.keys().hasAny(['finishedAt']) || (d.finishedAt is timestamp && d.finishedAt >= d.startedAt))
         && d.status is int && d.status >= 0 && d.status <= 2
         && d.exercises is list && d.exercises.size() <= 30
-        && d.totalSeries is int && d.totalSeries >= 0 && d.totalSeries <= 500;
+        && d.totalSeries is int && d.totalSeries >= 0 && d.totalSeries <= 500
+        // assignmentId solo puede estar presente si groupId también lo está
+        && (!d.keys().hasAny(['assignmentId']) || d.keys().hasAny(['groupId']))
+        // Validación referencial de sesión grupal: membresía activa, grupo no archivado,
+        // y cuando hay assignmentId: la asignación existe y su workoutId es coherente.
+        && (!d.keys().hasAny(['groupId']) || (
+            text(d.groupId, 128)
+            && member(d.groupId)
+            && !get(/databases/$(database)/documents/groups/$(d.groupId)).data.get('archived', false)
+            && (!d.keys().hasAny(['assignmentId']) || (
+                text(d.assignmentId, 128)
+                && exists(/databases/$(database)/documents/groups/$(d.groupId)/assignments/$(d.assignmentId))
+                && get(/databases/$(database)/documents/groups/$(d.groupId)/assignments/$(d.assignmentId)).data.workoutId == d.workoutId
+            ))
+        ));
     }
     // notDeleting: impide nuevas escrituras del cliente mientras la Cloud Function
     // deleteUserAccount tiene una eliminación en progreso O después de completarla.
@@ -213,13 +230,15 @@ service cloud.firestore {
       function validExerciseElement(e) {
         return e is map
           && e.keys().hasAll(['id','name','sets'])
-          && e.keys().hasOnly(['id','name','sets','reps','restSecs','notes'])
+          && e.keys().hasOnly(['id','name','sets','reps','restSecs','notes','setsStr','trackingType'])
           && e.id is string && e.id.size() <= 128
           && e.name is string && e.name.size() >= 1
           && e.sets is int && e.sets >= 1 && e.sets <= 50
-          && (!e.keys().hasAny(['reps'])     || (e.reps is int     && e.reps >= 1))
-          && (!e.keys().hasAny(['restSecs']) || (e.restSecs is int && e.restSecs >= 0))
-          && (!e.keys().hasAny(['notes'])    || (e.notes is string && e.notes.size() <= 500));
+          && (!e.keys().hasAny(['reps'])          || (e.reps is int          && e.reps >= 1))
+          && (!e.keys().hasAny(['restSecs'])       || (e.restSecs is int       && e.restSecs >= 0))
+          && (!e.keys().hasAny(['notes'])          || (e.notes is string       && e.notes.size() <= 500))
+          && (!e.keys().hasAny(['setsStr'])        || (e.setsStr is string     && e.setsStr.size() <= 100))
+          && (!e.keys().hasAny(['trackingType'])   || (e.trackingType is int   && e.trackingType >= 0 && e.trackingType <= 2));
       }
       function validExAt(list, i) {
         return list.size() <= i || validExerciseElement(list[i]);

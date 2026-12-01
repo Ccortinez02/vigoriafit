@@ -55,10 +55,21 @@ class _MemberProfilePageState extends State<MemberProfilePage> {
           _loading = false;
         });
       }
-    } catch (e) {
+    } on FirebaseException catch (e) {
+      debugPrint('[MemberProfilePage] FirebaseException: ${e.code} — ${e.message}');
       if (mounted) {
         setState(() {
-          _error = 'No se pudieron cargar los entrenamientos';
+          _error = e.code == 'permission-denied'
+              ? 'No tienes permiso para ver estos registros.'
+              : 'No pudimos cargar los entrenamientos. Inténtalo nuevamente.';
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('[MemberProfilePage] Error inesperado: $e');
+      if (mounted) {
+        setState(() {
+          _error = 'No pudimos cargar los entrenamientos. Inténtalo nuevamente.';
           _loading = false;
         });
       }

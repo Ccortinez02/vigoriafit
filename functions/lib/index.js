@@ -161,7 +161,7 @@ function isValidExerciseElement(e) {
     if (!e || typeof e !== "object")
         return false;
     const ex = e;
-    const allowed = new Set(["id", "name", "sets", "reps", "restSecs", "notes"]);
+    const allowed = new Set(["id", "name", "sets", "reps", "restSecs", "notes", "setsStr", "trackingType"]);
     const required = ["id", "name", "sets"];
     if (!required.every((k) => k in ex))
         return false;
@@ -178,6 +178,10 @@ function isValidExerciseElement(e) {
     if ("restSecs" in ex && (typeof ex.restSecs !== "number" || !Number.isInteger(ex.restSecs) || ex.restSecs < 0))
         return false;
     if ("notes" in ex && (typeof ex.notes !== "string" || ex.notes.length > 500))
+        return false;
+    if ("setsStr" in ex && (typeof ex.setsStr !== "string" || ex.setsStr.length > 100))
+        return false;
+    if ("trackingType" in ex && (typeof ex.trackingType !== "number" || !Number.isInteger(ex.trackingType) || ex.trackingType < 0 || ex.trackingType > 2))
         return false;
     return true;
 }

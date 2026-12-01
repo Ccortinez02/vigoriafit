@@ -179,13 +179,13 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             onChanged: (v) => setState(() => _p.hasGym = v),
           ),
-          _sliderTile(
+          _stepperTile(
             'Días por semana',
-            _p.daysPerWeek.toDouble(),
-            1,
-            7,
-            (v) => setState(() => _p.daysPerWeek = v.round()),
             '${_p.daysPerWeek}',
+            _p.daysPerWeek > 1,
+            _p.daysPerWeek < 7,
+            () => setState(() => _p.daysPerWeek--),
+            () => setState(() => _p.daysPerWeek++),
           ),
           Builder(builder: (context) {
             final restSec = AppStore.instance.defaultRestSeconds;
@@ -299,40 +299,43 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 8),
           Builder(builder: (context) {
             final u = AppStore.instance.units;
+            final weightMin = u.canonicalWeight(u.weightMin);
+            final weightMax = u.canonicalWeight(u.weightMax);
+            final heightMin = u.canonicalHeight(u.heightMin);
+            final heightMax = u.canonicalHeight(u.heightMax);
             return Column(
               children: [
-                _sliderTile(
+                _stepperTile(
                   'Edad',
-                  _p.age.toDouble(),
-                  12,
-                  90,
-                  (v) => setState(() => _p.age = v.round()),
                   '${_p.age} años',
+                  _p.age > 12,
+                  _p.age < 90,
+                  () => setState(() => _p.age--),
+                  () => setState(() => _p.age++),
                 ),
-                _sliderTile(
+                _stepperTile(
                   'Estatura',
-                  u.displayHeight(_p.heightCm),
-                  u.heightMin,
-                  u.heightMax,
-                  (v) => setState(() => _p.heightCm = u.canonicalHeight(v)),
                   u.formatHeight(_p.heightCm),
+                  _p.heightCm > heightMin,
+                  _p.heightCm < heightMax,
+                  () => setState(() => _p.heightCm = (_p.heightCm - 1).clamp(heightMin, heightMax)),
+                  () => setState(() => _p.heightCm = (_p.heightCm + 1).clamp(heightMin, heightMax)),
                 ),
-                _sliderTile(
+                _stepperTile(
                   'Peso actual',
-                  u.displayWeight(_p.weightKg),
-                  u.weightMin,
-                  u.weightMax,
-                  (v) => setState(() => _p.weightKg = u.canonicalWeight(v)),
                   u.formatWeight(_p.weightKg),
+                  _p.weightKg > weightMin,
+                  _p.weightKg < weightMax,
+                  () => setState(() => _p.weightKg = (_p.weightKg - 0.5).clamp(weightMin, weightMax)),
+                  () => setState(() => _p.weightKg = (_p.weightKg + 0.5).clamp(weightMin, weightMax)),
                 ),
-                _sliderTile(
+                _stepperTile(
                   'Peso meta',
-                  u.displayWeight(_p.targetWeightKg),
-                  u.weightMin,
-                  u.weightMax,
-                  (v) =>
-                      setState(() => _p.targetWeightKg = u.canonicalWeight(v)),
                   u.formatWeight(_p.targetWeightKg),
+                  _p.targetWeightKg > weightMin,
+                  _p.targetWeightKg < weightMax,
+                  () => setState(() => _p.targetWeightKg = (_p.targetWeightKg - 0.5).clamp(weightMin, weightMax)),
+                  () => setState(() => _p.targetWeightKg = (_p.targetWeightKg + 0.5).clamp(weightMin, weightMax)),
                 ),
               ],
             );
@@ -1091,13 +1094,13 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _sliderTile(
+  Widget _stepperTile(
     String label,
-    double value,
-    double min,
-    double max,
-    ValueChanged<double> onChanged,
     String display,
+    bool canDecrement,
+    bool canIncrement,
+    VoidCallback onDecrement,
+    VoidCallback onIncrement,
   ) {
     return Padding(
       padding: const EdgeInsets.only(top: 4),
@@ -1112,23 +1115,26 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
-          Text(
-            display,
-            style: const TextStyle(
-              fontWeight: FontWeight.w800,
-              color: AppColors.brand,
-            ),
+          IconButton(
+            onPressed: canDecrement ? onDecrement : null,
+            icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+            visualDensity: VisualDensity.compact,
           ),
           SizedBox(
-            width: 160,
-            child: Slider(
-              value: value,
-              min: min,
-              max: max,
-              divisions: (max - min).round(),
-              activeColor: AppColors.brand,
-              onChanged: onChanged,
+            width: 76,
+            child: Text(
+              display,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                color: AppColors.brand,
+              ),
             ),
+          ),
+          IconButton(
+            onPressed: canIncrement ? onIncrement : null,
+            icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
+            visualDensity: VisualDensity.compact,
           ),
         ],
       ),
