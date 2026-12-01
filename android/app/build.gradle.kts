@@ -60,6 +60,17 @@ kotlin {
     }
 }
 
+configurations.all {
+    resolutionStrategy {
+        // AGP 9+ falla con "Namespace used in multiple modules" cuando dos AARs
+        // declaran el mismo namespace. Forzar una sola versión de espresso elimina
+        // el duplicado que introduce flutter_integration_test.
+        force("androidx.test.espresso:espresso-core:3.6.1")
+        force("androidx.test.espresso:espresso-idling-resource:3.6.1")
+        force("androidx.test.espresso:espresso-contrib:3.6.1")
+    }
+}
+
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

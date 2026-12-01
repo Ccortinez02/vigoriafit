@@ -79,16 +79,20 @@ void main() async {
       }
     }
     if (_useEmulator) {
-      await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
+      // Los emuladores escuchan solo en 127.0.0.1 (firebase.json).
+      // Android requiere "adb reverse tcp:PORT tcp:PORT" para que localhost
+      // en el emulador Android apunte al host. iOS usa localhost directamente.
+      const emulatorHost = 'localhost';
+      await FirebaseAuth.instance.useAuthEmulator(emulatorHost, 9099);
       // Desactivar persistencia offline ANTES de useFirestoreEmulator para que
       // useFirestoreEmulator preserve el flag vía copyWith. Sin esto el SDK iOS
       // confirma transacciones localmente sin esperar ACK del servidor, lo que
       // rompe las pruebas de integración que verifican datos vía REST.
       FirebaseFirestore.instance.settings =
           const Settings(persistenceEnabled: false, cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED);
-      FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
+      FirebaseFirestore.instance.useFirestoreEmulator(emulatorHost, 8080);
       FirebaseFunctions.instanceFor(region: 'us-central1')
-          .useFunctionsEmulator('127.0.0.1', 5001);
+          .useFunctionsEmulator(emulatorHost, 5001);
       // Aplicar flags de prueba ANTES de cargar el perfil para que el estado
       // de red esté listo cuando _restoreAccount empiece a llamar a Firestore.
       await DebugNetworkController.applyStartupFlags();

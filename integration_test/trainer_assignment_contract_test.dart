@@ -26,6 +26,10 @@ import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _project = 'demo-vigoriafit';
+// Los emuladores escuchan en 127.0.0.1 (firebase.json).
+// Android requiere "adb reverse tcp:PORT tcp:PORT" para que localhost en el
+// emulador Android apunte al host. iOS usa localhost directamente.
+const _sdkEmulatorHost = 'localhost';
 const _authBase = 'http://localhost:9099';
 const _firestoreBase = 'http://localhost:8080';
 
@@ -237,22 +241,50 @@ void main() {
   setUpAll(() async {
     WidgetsFlutterBinding.ensureInitialized();
     if (!firebaseReady) {
+      // Guard: abortar si Firebase apunta al proyecto productivo.
+      // Verifica ANTES de inicializar con options personalizadas; si Firebase ya fue
+      // auto-inicializado (googleServices), el projectId sería 'vigoria-fe224'.
+      try {
+        final existingProjectId = Firebase.app().options.projectId;
+        if (existingProjectId != _project) {
+          throw StateError(
+            'ABORT: Firebase app ya inicializado con projectId="$existingProjectId" '
+            '(esperado: $_project). Las pruebas correrían contra el proyecto productivo.',
+          );
+        }
+      } on FirebaseException {
+        // Firebase.app() lanza si no hay app inicializada — OK, inicializamos abajo.
+      }
+      // En Android, Firebase se auto-inicializa desde google-services.json antes
+      // de setUpAll. Firebase.initializeApp() lanzará duplicate-app en ese caso.
+      // useAuthEmulator/useFirestoreEmulator deben llamarse FUERA del try-catch
+      // para que funcionen incluso si Firebase ya fue inicializado.
       try {
         await Firebase.initializeApp(
           options: const FirebaseOptions(
-            apiKey: 'fake-api-key',
-            appId: '1:123456789:ios:abcdef',
-            messagingSenderId: '123456789',
+            // API key real del proyecto (pública, ya en el repo). Se usa solo
+            // para satisfacer la validación de formato del SDK Android de
+            // Functions. Todos los servicios se redirigen al emulador local
+            // mediante useAuthEmulator / useFunctionsEmulator / useFirestoreEmulator.
+            apiKey: 'AIzaSyCAXdocyO30Cr5ITlEA-T7xay2DPAy3RtY',
+            appId: '1:1092988210930:android:3cea818f005aecff8e4a6b',
+            messagingSenderId: '1092988210930',
             projectId: _project,
           ),
         );
-        await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
-        FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
       } on FirebaseException catch (e) {
         if (e.code != 'duplicate-app') rethrow;
       }
+      // Redirigir al emulador SIEMPRE, independientemente de si Firebase se
+      // auto-inicializó. Silenciar errores por llamada duplicada.
+      try {
+        await FirebaseAuth.instance.useAuthEmulator(_sdkEmulatorHost, 9099);
+      } catch (_) {}
+      try {
+        FirebaseFirestore.instance.useFirestoreEmulator(_sdkEmulatorHost, 8080);
+      } catch (_) {}
       FirebaseFunctions.instanceFor(region: 'us-central1')
-          .useFunctionsEmulator('127.0.0.1', 5001);
+          .useFunctionsEmulator(_sdkEmulatorHost, 5001);
       try {
         FirebaseFirestore.instance.settings = const Settings(
           persistenceEnabled: false,
@@ -664,17 +696,56 @@ void main() {
     });
 
     test('DS8-02-R5: rechazo de sesión con grupo archivado', () async {
-      // Crear scenario con grupo archivado
-      final archived = await _seedGroupScenario(
-        workoutId: 'w-arch-01',
-        archived: true,
-      );
-      // Registrarse como el miembro del grupo archivado
-      // Nota: el miembro del scenario archivado fue creado como _email('member') pero
-      // ya existe del setUp → usar un email distinto
-      // En este test, el _run es el mismo así que el _email('member') ya existe.
-      // El miembro del scenario archivado es el mismo que en ctx porque ambos usan _email('member').
-      // El miembro SÍ pertenece al grupo archivado (lo sembramos via admin).
+      // Crear grupo archivado con el entrenador/miembro ya existentes del setUp.
+      // No llamar _seedGroupScenario() porque ya creó los mismos emails en setUp,
+      // y el emulador rechazaría email-already-in-use.
+      final archivedGroupId = 'grp-arch-$_run';
+      final archivedAssignmentId = 'asgn-arch-$_run';
+      final base = 'projects/$_project/databases/(default)/documents';
+      await _adminWrite([
+        {
+          'update': {
+            'name': '$base/groups/$archivedGroupId',
+            'fields': {
+              'trainerId': {'stringValue': ctx['trainerUid']!},
+              'trainerName': {'stringValue': 'Entrenador Test'},
+              'code': {'stringValue': '654321'},
+              'createdAt': {'timestampValue': '2026-01-01T00:00:00Z'},
+              'assignedWorkoutId': {'nullValue': null},
+              'assignedWorkoutTitle': {'nullValue': null},
+              'archived': {'booleanValue': true},
+            },
+          },
+        },
+        {
+          'update': {
+            'name': '$base/groups/$archivedGroupId/members/${ctx['memberUid']!}',
+            'fields': {
+              'name': {'stringValue': 'Alumno Test'},
+              'joinedAt': {'timestampValue': '2026-01-01T00:00:00Z'},
+              'inviteCode': {'stringValue': '654321'},
+              'userId': {'stringValue': ctx['memberUid']!},
+            },
+          },
+        },
+        {
+          'update': {
+            'name': '$base/groups/$archivedGroupId/assignments/$archivedAssignmentId',
+            'fields': {
+              'groupId': {'stringValue': archivedGroupId},
+              'trainerId': {'stringValue': ctx['trainerUid']!},
+              'workoutId': {'stringValue': 'w-arch-01'},
+              'workoutTitle': {'stringValue': 'Rutina Archivada'},
+              'exercisesSnapshot': {'arrayValue': {}},
+              'startAt': {'timestampValue': '2026-01-01T00:00:00Z'},
+              'daysPerWeek': {'integerValue': '3'},
+              'timezone': {'stringValue': 'America/Santiago'},
+              'status': {'stringValue': 'active'},
+              'createdAt': {'timestampValue': '2026-01-01T00:00:00Z'},
+            },
+          },
+        },
+      ]);
       await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: _email('member'), password: 'Test1234!',
       );
@@ -684,8 +755,8 @@ void main() {
           'sess-archived-$_run',
           'w-arch-01',
           'Rutina Archivada',
-          groupId: archived['groupId'],
-          assignmentId: archived['assignmentId'],
+          groupId: archivedGroupId,
+          assignmentId: archivedAssignmentId,
         );
       } on FirebaseException catch (e) {
         caught = e;
@@ -933,7 +1004,7 @@ void main() {
             .doc(ctx['groupId']!)
             .collection('assignments')
             .doc(ctx['assignmentId']!)
-            .update({'exercisesSnapshot': []});
+            .update({'exercisesSnapshot': [{'id': 'hack', 'name': 'Hack', 'sets': 1}]});
       } on FirebaseException catch (e) {
         caught = e;
       }
