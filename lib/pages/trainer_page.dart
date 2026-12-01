@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/theme.dart';
@@ -331,8 +333,9 @@ class _TrainerPageState extends State<TrainerPage> {
       }
     } catch (e) {
       if (mounted) {
+        final msg = _assignmentErrorMessage(e);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo crear la asignación: $e')),
+          SnackBar(content: Text(msg)),
         );
       }
     }
@@ -444,6 +447,40 @@ class _TrainerPageState extends State<TrainerPage> {
         );
       }
     }
+  }
+
+  /// Convierte una excepción de asignación en un mensaje breve para el usuario.
+  /// El detalle técnico se imprime en debug para diagnóstico sin exponerlo en UI.
+  static String _assignmentErrorMessage(Object e) {
+    if (e is FirebaseFunctionsException) {
+      debugPrint('[TrainerPage] FirebaseFunctionsException: ${e.code} — ${e.message}');
+      switch (e.code) {
+        case 'invalid-argument':
+          return 'No se pudo asignar la rutina. Revisa los ejercicios seleccionados.';
+        case 'permission-denied':
+        case 'unauthenticated':
+          return 'No tienes permisos para realizar esta acción.';
+        case 'failed-precondition':
+          return 'El grupo no está disponible para recibir asignaciones.';
+        case 'unavailable':
+        case 'deadline-exceeded':
+          return 'No pudimos conectarnos. Inténtalo nuevamente.';
+        default:
+          return 'No se pudo asignar la rutina. Inténtalo más tarde.';
+      }
+    }
+    if (e is FirebaseException) {
+      debugPrint('[TrainerPage] FirebaseException: ${e.code} — ${e.message}');
+      if (e.code == 'permission-denied') {
+        return 'No tienes permisos para realizar esta acción.';
+      }
+      return 'No pudimos conectarnos. Inténtalo nuevamente.';
+    }
+    if (e is ArgumentError) {
+      return e.message?.toString() ?? 'Parámetros de asignación inválidos.';
+    }
+    debugPrint('[TrainerPage] Error inesperado: $e');
+    return 'No se pudo asignar la rutina. Inténtalo más tarde.';
   }
 
   @override
@@ -926,8 +963,15 @@ class _TrainerPageState extends State<TrainerPage> {
                   const SizedBox(height: 10),
                   ...a.exercisesSnapshot.map((exMap) {
                     final name = exMap['name'] as String? ?? 'Ejercicio';
-                    final sets = exMap['sets'] as String? ?? '';
-                    final note = exMap['note'] as String? ?? '';
+                    // setsStr guarda el texto original ("3 x 15"); compatibilidad
+                    // con snapshots anteriores que almacenaban sets como String.
+                    final setsDisplay = exMap['setsStr'] as String?
+                        ?? (exMap['sets'] is String
+                            ? exMap['sets'] as String
+                            : (exMap['sets'] != null && exMap['reps'] != null
+                                ? '${exMap['sets']} x ${exMap['reps']}'
+                                : exMap['sets']?.toString() ?? ''));
+                    final note = exMap['notes'] as String? ?? exMap['note'] as String? ?? '';
                     return Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.all(12),
@@ -948,9 +992,9 @@ class _TrainerPageState extends State<TrainerPage> {
                                   name,
                                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: AppColors.ink),
                                 ),
-                                if (sets.isNotEmpty || note.isNotEmpty)
+                                if (setsDisplay.isNotEmpty || note.isNotEmpty)
                                   Text(
-                                    sets.isNotEmpty ? sets : note,
+                                    setsDisplay.isNotEmpty ? setsDisplay : note,
                                     style: TextStyle(fontSize: 11.5, color: AppColors.muted),
                                   ),
                               ],

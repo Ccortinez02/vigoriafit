@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/assignment.dart';
 import '../models/workout.dart';
@@ -456,20 +457,30 @@ class TrainerService {
 
   /// Trae el historial de entrenamientos completados por un alumno específico
   /// en el grupo, incluyendo los ejercicios y series registradas.
+  ///
+  /// Lanza [FirebaseException] con code 'permission-denied' si el entrenador
+  /// no tiene acceso al grupo, o rethrow de otros errores de Firestore.
   static Future<List<Map<String, dynamic>>> getMemberCompletions(
     String groupId,
     String memberUid,
   ) async {
-    final snap = await _groups
-        .doc(groupId)
-        .collection('completions')
-        .where('userId', isEqualTo: memberUid)
-        .get();
+    final QuerySnapshot<Map<String, dynamic>> snap;
+    try {
+      snap = await _groups
+          .doc(groupId)
+          .collection('completions')
+          .where('userId', isEqualTo: memberUid)
+          .get();
+    } on FirebaseException catch (e) {
+      debugPrint('[TrainerService] getMemberCompletions: ${e.code} — ${e.message}');
+      rethrow;
+    }
     final list = <Map<String, dynamic>>[];
     for (final doc in snap.docs) {
       final data = {'id': doc.id, ...doc.data()};
-      // Si la completion no guardó los ejercicios (ej. sesiones anteriores),
-      // intenta recuperarlos directamente de la sesión del usuario.
+      // Si la completion no guardó los ejercicios (sesiones anteriores a rc9),
+      // intenta recuperarlos desde la sesión del usuario (permitido cuando el
+      // documento de workout_session incluye groupId en las reglas de Firestore).
       if (data['exercises'] == null) {
         try {
           final sessionDoc = await _db

@@ -546,6 +546,9 @@ class WorkoutSessionService extends ChangeNotifier {
         if (s.finishedAt != null)
           'finishedAt': Timestamp.fromDate(s.finishedAt!),
         'totalSeries': s.totalDoneSeries,
+        // groupId y assignmentId permiten al entrenador leer la sesión via Rules.
+        if (s.groupId != null) 'groupId': s.groupId,
+        if (s.assignmentId != null) 'assignmentId': s.assignmentId,
       };
 
   /// Extrae el historial de cargas por ejercicio desde sesiones completadas.

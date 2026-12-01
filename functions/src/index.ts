@@ -204,7 +204,7 @@ async function deleteUserGroupInvites(uid: string): Promise<number> {
 function isValidExerciseElement(e: unknown): boolean {
   if (!e || typeof e !== "object") return false;
   const ex = e as Record<string, unknown>;
-  const allowed = new Set(["id", "name", "sets", "reps", "restSecs", "notes"]);
+  const allowed = new Set(["id", "name", "sets", "reps", "restSecs", "notes", "setsStr", "trackingType"]);
   const required = ["id", "name", "sets"];
   if (!required.every((k) => k in ex)) return false;
   if (!Object.keys(ex).every((k) => allowed.has(k))) return false;
@@ -214,6 +214,8 @@ function isValidExerciseElement(e: unknown): boolean {
   if ("reps" in ex && (typeof ex.reps !== "number" || !Number.isInteger(ex.reps) || (ex.reps as number) < 1)) return false;
   if ("restSecs" in ex && (typeof ex.restSecs !== "number" || !Number.isInteger(ex.restSecs) || (ex.restSecs as number) < 0)) return false;
   if ("notes" in ex && (typeof ex.notes !== "string" || (ex.notes as string).length > 500)) return false;
+  if ("setsStr" in ex && (typeof ex.setsStr !== "string" || (ex.setsStr as string).length > 100)) return false;
+  if ("trackingType" in ex && (typeof ex.trackingType !== "number" || !Number.isInteger(ex.trackingType) || (ex.trackingType as number) < 0 || (ex.trackingType as number) > 2)) return false;
   return true;
 }
 
