@@ -62,19 +62,20 @@ void main() async {
           debugPrint('[AppCheck] activate debug no-fatal: $appCheckError');
         }
       } else {
-        // Release: Play Integrity falla en APKs FAD (fuera de Play Store) y
-        // App Attest puede fallar si el dispositivo no soporta attestation.
-        // No se awaita: si el SDK queda en estado inconsistente tras el fallo,
-        // no bloqueará los requests de Firestore que inician en paralelo.
-        // App Check enforcement está desactivado → el fallo es no-fatal.
-        FirebaseAppCheck.instance
-            .activate(
-              androidProvider: AndroidProvider.playIntegrity,
-              appleProvider: AppleProvider.appAttest,
-            )
-            .catchError((appCheckError) {
+        // Release: Play Integrity puede fallar en APKs distribuidos fuera de
+        // Google Play (FAD). App Attest puede fallar en dispositivos sin
+        // soporte. Se awaita con try-catch para que Firebase quede inicializado
+        // en orden antes del primer acceso a Firestore. App Check enforcement
+        // está desactivado → el fallo es no-fatal y todos los servicios siguen
+        // operativos.
+        try {
+          await FirebaseAppCheck.instance.activate(
+            androidProvider: AndroidProvider.playIntegrity,
+            appleProvider: AppleProvider.appAttest,
+          );
+        } catch (appCheckError) {
           debugPrint('[AppCheck] activate release no-fatal: $appCheckError');
-        });
+        }
       }
     }
     if (_useEmulator) {
