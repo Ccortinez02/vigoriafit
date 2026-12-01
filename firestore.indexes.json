@@ -4,7 +4,6 @@
       "collectionGroup": "workout_sessions",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "uid",        "order": "ASCENDING" },
         { "fieldPath": "status",     "order": "ASCENDING" },
         { "fieldPath": "finishedAt", "order": "DESCENDING" }
       ]
@@ -13,7 +12,7 @@
       "collectionGroup": "assignments",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "trainerId", "order": "ASCENDING" },
+        { "fieldPath": "status",    "order": "ASCENDING" },
         { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]
     }
