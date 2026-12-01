@@ -46,11 +46,19 @@ void main() async {
     //   AppleProvider.debug bloquea indefinidamente sin token en consola).
     // kDebugMode → proveedor debug (requiere token registrado en consola).
     // Producción → App Attest (iOS) / Play Integrity (Android).
+    // La activación se aísla en su propio try-catch porque Play Integrity falla
+    // en APKs distribuidos fuera de Google Play (ej. Firebase App Distribution).
+    // Como App Check enforcement está desactivado, el fallo es no-fatal y todos
+    // los servicios de Firebase siguen operativos.
     if (!_useEmulator) {
-      await FirebaseAppCheck.instance.activate(
-        androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
-        appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
-      );
+      try {
+        await FirebaseAppCheck.instance.activate(
+          androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
+          appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
+        );
+      } catch (appCheckError) {
+        debugPrint('[AppCheck] activate no-fatal: $appCheckError');
+      }
     }
     if (_useEmulator) {
       await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
