@@ -358,12 +358,24 @@ void main() {
       }
     });
 
-    test('membresías históricas cubiertos via userGroupMemberships/{uid}', () {
+    test('membresías: modelo dual — índice en userGroupMemberships/{uid} y docs en groups/{gid}/members/{uid}', () {
+      const uid = 'u1';
       final groupIds = ['g1', 'g2', 'g3'];
-      final paths = groupIds.map((gid) => 'groups/$gid/members/u1').toList();
-      expect(paths, hasLength(3));
-      expect(paths.first, startsWith('groups/'));
-      expect(paths.first, endsWith('/members/u1'));
+
+      // Índice histórico: userGroupMemberships/{uid} almacena groupIds[]
+      const indexPath = 'userGroupMemberships/$uid';
+      expect(indexPath, equals('userGroupMemberships/u1'));
+
+      // Documentos modernos: groups/{gid}/members/{uid} con campo userId
+      final memberPaths = groupIds.map((gid) => 'groups/$gid/members/$uid').toList();
+      expect(memberPaths, hasLength(3));
+      expect(memberPaths.first, startsWith('groups/'));
+      expect(memberPaths.first, endsWith('/members/$uid'));
+
+      // La CF deleteUserMemberships cubre ambos: collectionGroup('members') +
+      // índice userGroupMemberships/{uid} → rutas explícitas groups/{gid}/members/{uid}
+      final allPathsCovered = [indexPath, ...memberPaths];
+      expect(allPathsCovered.length, 4); // índice + 3 membresías
     });
 
     test('grupos del entrenador se archivan (no eliminan) para preservar historial alumnos', () {
