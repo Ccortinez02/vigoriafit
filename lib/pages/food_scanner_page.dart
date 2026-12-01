@@ -180,6 +180,13 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
       final reqId = _uuid.v4();
       final res = await _adapter.analyzeFood(_bytes!, requestId: reqId);
       if (!mounted) return;
+      if (res.proposals.isEmpty) {
+        setState(() {
+          _lastError = const AiException(AiError.invalidResponse, 'no_food');
+          _state = _ScanState.idle;
+        });
+        return;
+      }
       setState(() {
         for (final p in _proposals) {
           p.dispose();
@@ -295,17 +302,24 @@ class _FoodScannerPageState extends State<FoodScannerPage> {
     }
   }
 
-  String _errorMsg(AiException e) => switch (e.kind) {
-    AiError.noConfig      => 'Necesitas configurar la IA para el escáner. Puedes registrar manualmente.',
-    AiError.noNetwork     => 'Sin conexión. Revisa el internet e intenta de nuevo.',
-    AiError.timeout       => 'La IA tardó demasiado. Intenta de nuevo.',
-    AiError.invalidResponse => 'No pude leer la respuesta. La IA puede no haber reconocido la comida.',
-    AiError.blocked       => 'No puedo analizar esa imagen.',
-    _                     => 'Error inesperado. Intenta de nuevo.',
-  };
+  String _errorMsg(AiException e) {
+    if (e.kind == AiError.invalidResponse && e.detail == 'no_food') {
+      return 'No se detectaron alimentos en la imagen. Intenta fotografiar un plato de comida.';
+    }
+    return switch (e.kind) {
+      AiError.noConfig      => 'El escáner no está disponible. Puedes registrar manualmente.',
+      AiError.noNetwork     => 'Sin conexión. Revisa el internet e intenta de nuevo.',
+      AiError.timeout       => 'La IA tardó demasiado. Intenta de nuevo.',
+      AiError.quota         => 'El servicio de análisis no está disponible temporalmente.',
+      AiError.invalidResponse => 'No se pudo analizar la imagen. Intenta con otra foto.',
+      AiError.blocked       => 'No puedo analizar esa imagen.',
+      _                     => 'El servicio no está disponible temporalmente. Intenta de nuevo.',
+    };
+  }
 
   bool _canRetry(AiException e) =>
-      e.kind == AiError.noNetwork || e.kind == AiError.timeout || e.kind == AiError.invalidResponse;
+      e.kind == AiError.noNetwork || e.kind == AiError.timeout ||
+      (e.kind == AiError.invalidResponse && e.detail != 'no_food');
 
   @override
   Widget build(BuildContext context) {

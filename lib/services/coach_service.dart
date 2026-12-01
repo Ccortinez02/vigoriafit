@@ -162,9 +162,7 @@ class CoachService {
     AiError.timeout         => 'La IA tardó demasiado. Toca "Reintentar" o prueba más tarde.',
     AiError.blocked         => 'No pude responder a esa consulta.',
     AiError.invalidResponse => 'Respuesta inesperada. Intenta con otra pregunta.',
-    _                       => detail != null && detail.isNotEmpty
-        ? 'Error inesperado ($detail). Intenta de nuevo.'
-        : 'Error inesperado. Intenta de nuevo.',
+    _                       => 'El servicio no está disponible temporalmente. Intenta de nuevo.',
   };
 
   static String errorLabel(AiError? kind) => switch (kind) {

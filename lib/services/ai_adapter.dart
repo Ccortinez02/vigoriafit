@@ -195,19 +195,21 @@ class GeminiAdapter implements AiAdapter {
       throw AiException(AiError.noConfig, e.toString());
     } on FirebaseAIException catch (e) {
       final msg = e.toString().toLowerCase();
-      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')) {
-        throw AiException(AiError.quota, e.toString());
+      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')
+          || msg.contains('prepayment') || msg.contains('credits') || msg.contains('billing')) {
+        throw const AiException(AiError.quota);
       }
       if (msg.contains('404') || msg.contains('not found') || msg.contains('not supported')) {
-        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible: ${e.toString()}');
+        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible');
       }
       if (msg.contains('api_not_enabled') || msg.contains('service') || msg.contains('403')
           || msg.contains('app check') || msg.contains('permission')) {
-        throw AiException(AiError.noConfig, e.toString());
+        throw const AiException(AiError.noConfig);
       }
-      throw AiException(AiError.unknown, e.toString());
+      throw const AiException(AiError.unknown);
     } catch (e) {
-      throw AiException(AiError.unknown, e.toString());
+      if (e is AiException) rethrow;
+      throw const AiException(AiError.unknown);
     }
   }
 
@@ -243,20 +245,21 @@ class GeminiAdapter implements AiAdapter {
       throw AiException(AiError.noConfig, e.toString());
     } on FirebaseAIException catch (e) {
       final msg = e.toString().toLowerCase();
-      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')) {
-        throw AiException(AiError.quota, e.toString());
+      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')
+          || msg.contains('prepayment') || msg.contains('credits') || msg.contains('billing')) {
+        throw const AiException(AiError.quota);
       }
-      // Modelo no disponible: 404, model_not_found, model not supported.
       if (msg.contains('404') || msg.contains('not found') || msg.contains('not supported')) {
-        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible: ${e.toString()}');
+        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible');
       }
       if (msg.contains('api_not_enabled') || msg.contains('service') || msg.contains('403')
           || msg.contains('app check') || msg.contains('permission')) {
-        throw AiException(AiError.noConfig, e.toString());
+        throw const AiException(AiError.noConfig);
       }
-      throw AiException(AiError.unknown, e.toString());
+      throw const AiException(AiError.unknown);
     } catch (e) {
-      throw AiException(AiError.unknown, e.toString());
+      if (e is AiException) rethrow;
+      throw const AiException(AiError.unknown);
     }
   }
 }
