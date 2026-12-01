@@ -1,0 +1,232 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // users/{uid}: basic private account profile. No client-editable roles.
+    // users/{uid}/private/health_profile: health and body measurements.
+    // groups/{id}: trainerId is an Auth UID; legacy unowned groups are denied.
+    // groupInvites/{code}: only groupId, owner and timestamp; no health data.
+    function signedIn() { return request.auth != null; }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function trainer() { return signedIn() && request.auth.token.get('trainer', false) == true; }
+    function text(value, max) { return value is string && value.size() <= max; }
+    function validBasic(d) {
+      return d.keys().hasAll(['name','goal','level','daysPerWeek','hasGym','onboarded','createdAt','updatedAt'])
+        && d.keys().hasOnly(['name','goal','level','daysPerWeek','hasGym','onboarded','createdAt','updatedAt'])
+        && text(d.name,120) && d.goal is int && d.goal >= 0 && d.goal <= 3
+        && d.level is int && d.level >= 0 && d.level <= 2
+        && d.daysPerWeek is int && d.daysPerWeek >= 1 && d.daysPerWeek <= 7
+        && d.hasGym is bool && d.onboarded is bool
+        && d.createdAt is timestamp && d.updatedAt == request.time;
+    }
+    function validHealth(d) {
+      return d.keys().hasAll(['age','heightCm','weightKg','targetWeightKg','conditions','allergies','updatedAt'])
+        && d.keys().hasOnly(['age','heightCm','weightKg','targetWeightKg','conditions','allergies','updatedAt'])
+        && d.age is int && d.age >= 12 && d.age <= 120
+        && d.heightCm is number && d.heightCm >= 80 && d.heightCm <= 250
+        && d.weightKg is number && d.weightKg >= 20 && d.weightKg <= 500
+        && d.targetWeightKg is number && d.targetWeightKg >= 20 && d.targetWeightKg <= 500
+        && d.conditions is list && d.conditions.size() <= 9 && d.conditions.hasOnly([0,1,2,3,4,5,6,7,8])
+        && d.allergies is list && d.allergies.size() <= 6 && d.allergies.hasOnly([0,1,2,3,4,5])
+        && d.updatedAt == request.time;
+    }
+    function validSession(d) {
+      return d.keys().hasAll(['workoutId','workoutTitle','startedAt','status','exercises','totalSeries'])
+        && text(d.workoutId, 128) && text(d.workoutTitle, 200)
+        && d.startedAt is timestamp
+        && d.status is int && d.status >= 0 && d.status <= 2
+        && d.exercises is list && d.exercises.size() <= 30
+        && d.totalSeries is int && d.totalSeries >= 0 && d.totalSeries <= 500;
+    }
+    match /users/{uid} {
+      allow get: if owner(uid);
+      allow list: if false;
+      allow delete: if owner(uid);
+      allow create: if owner(uid) && validBasic(request.resource.data) && request.resource.data.createdAt == request.time;
+      allow update: if owner(uid) && validBasic(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      match /private/{id} {
+        allow get: if owner(uid) && id == 'health_profile';
+        allow list: if false;
+        allow delete: if owner(uid) && id == 'health_profile';
+        allow create, update: if owner(uid) && id == 'health_profile'
+          && existsAfter(/databases/$(database)/documents/users/$(uid)) && validHealth(request.resource.data);
+      }
+      function validFoodRecord(d) {
+        return d.keys().hasAll(['id','uid','foodId','foodName','refQty','refUnit','kcalRef','proteinRef','carbsRef','fatRef','qty','unit','meal','consumedAt','createdAt','updatedAt'])
+          && d.keys().hasOnly(['id','uid','foodId','foodName','refQty','refUnit','kcalRef','proteinRef','carbsRef','fatRef','qty','unit','meal','consumedAt','createdAt','updatedAt','aiSource'])
+          && text(d.id,128) && d.uid == uid
+          && text(d.foodId,128) && text(d.foodName,200)
+          && d.refQty is number && d.refQty > 0
+          && text(d.refUnit,8)
+          && d.kcalRef is number && d.kcalRef >= 0
+          && d.proteinRef is number && d.proteinRef >= 0
+          && d.carbsRef is number && d.carbsRef >= 0
+          && d.fatRef is number && d.fatRef >= 0
+          && d.qty is number && d.qty > 0
+          && text(d.unit,8)
+          && d.meal is int && d.meal >= 0 && d.meal <= 4
+          && d.consumedAt is timestamp
+          && d.createdAt is timestamp
+          && d.updatedAt is timestamp;
+      }
+      function validWaterRecord(d) {
+        return d.keys().hasAll(['id','uid','ml','recordedAt','createdAt','updatedAt'])
+          && d.keys().hasOnly(['id','uid','ml','recordedAt','createdAt','updatedAt'])
+          && text(d.id,128) && d.uid == uid
+          && d.ml is int && d.ml > 0
+          && d.recordedAt is timestamp
+          && d.createdAt is timestamp
+          && d.updatedAt is timestamp;
+      }
+      match /food_records/{rid} {
+        allow get, list: if owner(uid);
+        allow delete: if owner(uid);
+        allow create: if owner(uid) && validFoodRecord(request.resource.data)
+          && request.resource.data.id == rid;
+        allow update: if owner(uid) && validFoodRecord(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.createdAt == resource.data.createdAt;
+      }
+      match /water_records/{rid} {
+        allow get, list: if owner(uid);
+        allow delete: if owner(uid);
+        allow create: if owner(uid) && validWaterRecord(request.resource.data)
+          && request.resource.data.id == rid;
+        allow update: if owner(uid) && validWaterRecord(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.createdAt == resource.data.createdAt;
+      }
+      // Sprint 6: private daily weight measurements; no callable dependency.
+      function validSprint6Weight(d, dayKey) {
+        return dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d.keys().hasAll(['kg','date','uid'])
+          && d.keys().hasOnly(['kg','date','uid'])
+          && d.uid == uid
+          && d.kg is number && d.kg >= 20 && d.kg <= 500
+          && d.date is timestamp;
+      }
+      match /weight_history/{dayKey} {
+        allow get, list: if owner(uid);
+        allow delete: if owner(uid);
+        allow create, update: if owner(uid)
+          && validSprint6Weight(request.resource.data, dayKey);
+      }
+      match /workout_sessions/{sessionId} {
+        allow get: if owner(uid) || (signedIn() && resource.data.groupId != null && groupOwner(resource.data.groupId));
+        allow list: if owner(uid);
+        allow delete: if owner(uid);
+        // Crear: solo el propietario, con datos válidos, solo sesiones finalizadas.
+        // El sessionId (UUID) se genera en cliente y no puede reutilizarse.
+        allow create: if owner(uid) && validSession(request.resource.data)
+          && request.resource.data.status == 1; // 1 = finished
+        // Inmutable una vez creado: los reintentos usan create con el mismo
+        // documento (el cliente verifica existencia antes de tx.set).
+        allow update: if false;
+      }
+    }
+    function groupOwner(gid) {
+      return signedIn() && get(/databases/$(database)/documents/groups/$(gid)).data.trainerId == request.auth.uid;
+    }
+    function member(gid) {
+      return signedIn() && exists(/databases/$(database)/documents/groups/$(gid)/members/$(request.auth.uid));
+    }
+    function validGroup(d) {
+      return d.keys().hasAll(['trainerId','trainerName','code','createdAt','assignedWorkoutId','assignedWorkoutTitle'])
+        && d.keys().hasOnly(['trainerId','trainerName','code','createdAt','assignedWorkoutId','assignedWorkoutTitle','assignedAt'])
+        && text(d.trainerId,128) && text(d.trainerName,120)
+        && d.code is string && d.code.matches('^[0-9]{6}$') && d.createdAt is timestamp
+        && (d.assignedWorkoutId == null || text(d.assignedWorkoutId,100))
+        && (d.assignedWorkoutTitle == null || text(d.assignedWorkoutTitle,200));
+    }
+    match /groups/{gid} {
+      allow get: if groupOwner(gid) || member(gid);
+      allow list, delete: if false;
+      allow create: if trainer() && validGroup(request.resource.data)
+        && request.resource.data.trainerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.assignedWorkoutId == null && request.resource.data.assignedWorkoutTitle == null
+        && !request.resource.data.keys().hasAny(['assignedAt']);
+      allow update: if groupOwner(gid) && (
+        // Actualización de rutina asignada (legacy)
+        (validGroup(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedWorkoutId','assignedWorkoutTitle','assignedAt'])
+          && request.resource.data.assignedAt == request.time)
+        ||
+        // Rotación de código de invitación
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['code'])
+          && request.resource.data.code is string
+          && request.resource.data.code.matches('^[0-9]{6}$'))
+      );
+      match /members/{uid} {
+        allow get: if groupOwner(gid) || owner(uid);
+        allow list: if groupOwner(gid);
+        allow create: if owner(uid)
+          && request.resource.data.keys().hasAll(['name','joinedAt','inviteCode'])
+          && request.resource.data.keys().hasOnly(['name','joinedAt','inviteCode'])
+          && text(request.resource.data.name,120) && request.resource.data.joinedAt == request.time
+          && request.resource.data.inviteCode is string && request.resource.data.inviteCode.matches('^[0-9]{6}$')
+          && exists(/databases/$(database)/documents/groups/$(gid))
+          && get(/databases/$(database)/documents/groupInvites/$(request.resource.data.inviteCode)).data.groupId == gid
+          && get(/databases/$(database)/documents/groups/$(gid)).data.code == request.resource.data.inviteCode;
+        allow update: if false;
+        allow delete: if owner(uid) || groupOwner(gid);
+      }
+      match /completions/{sid} {
+        allow read: if groupOwner(gid) || (signedIn() && member(gid) && (resource == null || resource.data.userId == request.auth.uid));
+        // sid (doc ID) debe coincidir con sessionId: garantía de idempotencia.
+        // Un segundo intento con el mismo sessionId falla aquí (allow update: if false),
+        // y el cliente usa una transacción que omite el set si el doc ya existe.
+        allow create: if member(gid)
+          && sid == request.resource.data.sessionId
+          && request.resource.data.keys().hasAll(['sessionId','userId','userName','workoutId','workoutTitle','completedAt'])
+          && request.resource.data.keys().hasOnly(['sessionId','userId','userName','workoutId','workoutTitle','completedAt','assignmentId','exercises'])
+          && text(request.resource.data.sessionId,128)
+          && request.resource.data.userId == request.auth.uid
+          && text(request.resource.data.userName,120) && text(request.resource.data.workoutId,100)
+          && text(request.resource.data.workoutTitle,200)
+          && request.resource.data.completedAt == request.time
+          && (!request.resource.data.keys().hasAny(['assignmentId']) || text(request.resource.data.assignmentId,128))
+          && (!request.resource.data.keys().hasAny(['exercises']) || request.resource.data.exercises is list);
+        allow update: if false;
+        allow delete: if groupOwner(gid);
+      }
+      function validAssignment(d) {
+        return d.keys().hasAll(['groupId','trainerId','workoutId','workoutTitle','exercisesSnapshot','startAt','daysPerWeek','timezone','status','createdAt'])
+          && d.keys().hasOnly(['groupId','trainerId','workoutId','workoutTitle','exercisesSnapshot','startAt','endAt','daysPerWeek','timezone','status','createdAt'])
+          && text(d.groupId,128) && text(d.trainerId,128)
+          && text(d.workoutId,128) && text(d.workoutTitle,200)
+          && d.exercisesSnapshot is list && d.exercisesSnapshot.size() <= 30
+          && d.startAt is timestamp
+          && (!d.keys().hasAny(['endAt']) || (d.endAt is timestamp && d.endAt > d.startAt))
+          && d.daysPerWeek is int && d.daysPerWeek >= 1 && d.daysPerWeek <= 7
+          && text(d.timezone,64)
+          && (d.status == 'active' || d.status == 'inactive')
+          && d.createdAt is timestamp;
+      }
+      match /assignments/{aid} {
+        allow get, list: if groupOwner(gid) || member(gid);
+        allow create: if groupOwner(gid) && validAssignment(request.resource.data)
+          && request.resource.data.groupId == gid
+          && request.resource.data.trainerId == request.auth.uid
+          && request.resource.data.status == 'active'
+          && request.resource.data.createdAt == request.time;
+        allow update: if groupOwner(gid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && (request.resource.data.status == 'active' || request.resource.data.status == 'inactive');
+        allow delete: if groupOwner(gid);
+      }
+    }
+    match /groupInvites/{code} {
+      allow get: if signedIn();
+      allow list, update, delete: if false;
+      allow create: if signedIn() && code.matches('^[0-9]{6}$')
+        && request.resource.data.keys().hasAll(['groupId','trainerId','createdAt'])
+        && request.resource.data.keys().hasOnly(['groupId','trainerId','createdAt'])
+        && text(request.resource.data.groupId,128) && request.resource.data.trainerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.trainerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.code == code;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
