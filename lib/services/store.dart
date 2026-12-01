@@ -338,7 +338,8 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
         }
         if (epoch == _epoch) await _updateReminders();
       }
-    } catch (_) {
+    } catch (e, st) {
+      debugPrint('[_restoreAccount] error: $e\n$st');
       if (epoch != _epoch) return;
       _sessionError =
           'No pudimos recuperar tu perfil. Revisa la conexión y vuelve a intentar.';

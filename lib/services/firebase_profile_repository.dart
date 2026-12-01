@@ -33,6 +33,13 @@ class FirebaseProfileRepository implements ProfileRepository {
   Future<AccountProfile> loadOrCreate(AccountIdentity user) async {
     final ref = _db.collection('users').doc(user.uid);
     final health = ref.collection('private').doc('health_profile');
+    // Verificar sesión y refrescar token ANTES de los reads de Firestore.
+    // En Android release con FAD, el SDK de App Check puede dejar requests
+    // en cola esperando un token inválido. Forzar el refresco del Auth token
+    // asegura que Firestore reciba credenciales válidas desde el primer request.
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser?.uid != user.uid) throw StateError('La sesión cambió.');
+    await currentUser!.getIdToken();
     final values = await Future.wait([
       ref.get(const GetOptions(source: Source.server)),
       health.get(const GetOptions(source: Source.server)),
@@ -71,9 +78,8 @@ class FirebaseProfileRepository implements ProfileRepository {
           })
           .timeout(const Duration(seconds: 20));
     }
-    final current = FirebaseAuth.instance.currentUser;
-    if (current?.uid != user.uid) throw StateError('La sesión cambió.');
-    final token = await current!.getIdTokenResult();
+    // currentUser y token ya verificados al inicio; sólo leer claims.
+    final token = await currentUser.getIdTokenResult();
     // H16: Role is determined solely by the Firebase Auth custom claim 'trainer'.
     // Email-based role check removed: it granted UI access without server authorization.
     final isTrainer = token.claims?['trainer'] == true;

@@ -51,13 +51,30 @@ void main() async {
     // Como App Check enforcement está desactivado, el fallo es no-fatal y todos
     // los servicios de Firebase siguen operativos.
     if (!_useEmulator) {
-      try {
-        await FirebaseAppCheck.instance.activate(
-          androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
-          appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
-        );
-      } catch (appCheckError) {
-        debugPrint('[AppCheck] activate no-fatal: $appCheckError');
+      if (kDebugMode) {
+        // Debug: activar sincrónicamente para que los tests puedan usar el provider.
+        try {
+          await FirebaseAppCheck.instance.activate(
+            androidProvider: AndroidProvider.debug,
+            appleProvider: AppleProvider.debug,
+          );
+        } catch (appCheckError) {
+          debugPrint('[AppCheck] activate debug no-fatal: $appCheckError');
+        }
+      } else {
+        // Release: Play Integrity falla en APKs FAD (fuera de Play Store) y
+        // App Attest puede fallar si el dispositivo no soporta attestation.
+        // No se awaita: si el SDK queda en estado inconsistente tras el fallo,
+        // no bloqueará los requests de Firestore que inician en paralelo.
+        // App Check enforcement está desactivado → el fallo es no-fatal.
+        FirebaseAppCheck.instance
+            .activate(
+              androidProvider: AndroidProvider.playIntegrity,
+              appleProvider: AppleProvider.appAttest,
+            )
+            .catchError((appCheckError) {
+          debugPrint('[AppCheck] activate release no-fatal: $appCheckError');
+        });
       }
     }
     if (_useEmulator) {
@@ -144,6 +161,88 @@ class _StartupErrorApp extends StatelessWidget {
   }
 }
 
+/// Pantalla de error de sesión con estado de reintento visible.
+/// Muestra "Reintentando..." mientras la operación está en curso para que
+/// los usuarios vean feedback inmediato al tocar "Reintentar".
+class _SessionErrorScreen extends StatefulWidget {
+  final String message;
+  final Future<void> Function() onRetry;
+  final Future<void> Function() onLogout;
+  const _SessionErrorScreen({
+    required this.message,
+    required this.onRetry,
+    required this.onLogout,
+  });
+
+  @override
+  State<_SessionErrorScreen> createState() => _SessionErrorScreenState();
+}
+
+class _SessionErrorScreenState extends State<_SessionErrorScreen> {
+  bool _retrying = false;
+  bool _loggingOut = false;
+
+  Future<void> _retry() async {
+    if (_retrying || _loggingOut) return;
+    setState(() => _retrying = true);
+    try {
+      await widget.onRetry();
+    } finally {
+      if (mounted) setState(() => _retrying = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    if (_retrying || _loggingOut) return;
+    setState(() => _loggingOut = true);
+    try {
+      await widget.onLogout();
+    } finally {
+      if (mounted) setState(() => _loggingOut = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.message, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: (_retrying || _loggingOut) ? null : _retry,
+                  child: _retrying
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Reintentar'),
+                ),
+                TextButton(
+                  onPressed: (_retrying || _loggingOut) ? null : _logout,
+                  child: _loggingOut
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Cerrar sesión'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class VigoriaFitApp extends StatelessWidget {
   const VigoriaFitApp({super.key});
 
@@ -195,29 +294,10 @@ class VigoriaFitApp extends StatelessWidget {
                 );
               }
               if (s.sessionError != null) {
-                return Scaffold(
-                  body: SafeArea(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(s.sessionError!, textAlign: TextAlign.center),
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: s.retryProfile,
-                              child: const Text('Reintentar'),
-                            ),
-                            TextButton(
-                              onPressed: s.logout,
-                              child: const Text('Cerrar sesión'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                return _SessionErrorScreen(
+                  message: s.sessionError!,
+                  onRetry: s.retryProfile,
+                  onLogout: s.logout,
                 );
               }
               if (!s.authed) return const AuthPage();
