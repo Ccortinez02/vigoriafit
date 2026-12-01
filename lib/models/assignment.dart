@@ -138,7 +138,9 @@ class Assignment {
   static ({int sets, int? reps}) _parseSetsStr(String setsStr) {
     // "3 x 15", "4 x 8-10", "3 x 12 c/pierna" → sets:3/4, reps:15/8/12
     // Excluye patrones con unidad de tiempo tras el segundo número: "3 x 30 seg", "3 x 25 seg c/lado"
-    final nxm = RegExp(r'^(\d+)\s*[xX]\s*(\d+)(?!\s*(?:seg|min|sec))', caseSensitive: false).firstMatch(setsStr);
+    // \b tras el segundo \d+ impide que el motor retroceda y capture un prefijo
+    // numérico (ej. "3" de "30") cuando el lookahead bloquea la captura completa.
+    final nxm = RegExp(r'^(\d+)\s*[xX]\s*(\d+)\b(?!\s*(?:seg|min|sec))', caseSensitive: false).firstMatch(setsStr);
     if (nxm != null) {
       final s = int.parse(nxm.group(1)!).clamp(1, 50);
       final r = int.parse(nxm.group(2)!);
