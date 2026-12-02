@@ -131,11 +131,16 @@ Los artefactos de GitHub Actions expiran en 30 días. Se descargaron localmente:
 ```
 docs/evidencias_academicas/ci_artifacts/
 ├── app-debug-apk/
-│   └── app-debug.apk            (176 MB, SHA-256: 678ccf8e...)
-├── coverage-report/
+│   └── app-debug.apk            (176 MB, SHA-256: 678ccf8e... — LOCAL ONLY)
+│                                 No incluido en git: supera límite de 100 MB de GitHub
+├── coverage-report/              (en git ✅)
 │   └── index.html + módulos/    (Reporte HTML genhtml)
-└── lcov-info/
+└── lcov-info/                   (en git ✅)
     └── lcov_filtered.info       (Archivo LCOV filtrado de CI)
 ```
 
-Fecha de descarga: 2026-12-02 (dentro de las 30 días de retención).
+El APK debug CI está disponible:
+- **Localmente:** `docs/evidencias_academicas/ci_artifacts/app-debug-apk/app-debug.apk`
+- **GitHub Actions (30 días):** https://github.com/Ccortinez02/vigoriafit/actions/runs/46786538839 → Artifacts → app-debug-apk
+
+Fecha de descarga: 2026-12-02 (dentro de los 30 días de retención de artefactos CI).
