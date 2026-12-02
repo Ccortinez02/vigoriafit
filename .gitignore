@@ -51,3 +51,4 @@ app.*.map.json
 # Local Firebase emulators and rule-test dependencies
 node_modules/
 .firebase/
+docs/evidencias_academicas/ci_artifacts/app-debug-apk/

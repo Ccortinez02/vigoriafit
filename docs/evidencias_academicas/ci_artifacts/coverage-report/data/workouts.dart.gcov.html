@@ -1,0 +1,442 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+
+<html lang="en">
+
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  <title>LCOV - lcov_filtered.info - data/workouts.dart</title>
+  <link rel="stylesheet" type="text/css" href="../gcov.css">
+</head>
+
+<body>
+
+          <table width="100%" border=0 cellspacing=0 cellpadding=0>
+            <tr><td class="title">LCOV - code coverage report</td></tr>
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+
+            <tr>
+              <td width="100%">
+                <table cellpadding=1 border=0 width="100%">
+          <tr>
+            <td width="10%" class="headerItem">Current view:</td>
+            <td width="10%" class="headerValue"><a href="../index.html" title="Click to go to top-level">top level</a> - <a href="index.html" title="Click to go to directory data">data</a> - workouts.dart</td>
+            <td width="5%"></td>
+            <td width="5%"></td>
+            <td width="5%" class="headerCovTableHead">Coverage</td>
+            <td width="5%" class="headerCovTableHead" title="Covered + Uncovered code">Total</td>
+            <td width="5%" class="headerCovTableHead" title="Exercised code only">Hit</td>
+          </tr>
+          <tr>
+            <td class="headerItem">Test:</td>
+            <td class="headerValue">lcov_filtered.info</td>
+            <td></td>
+            <td class="headerItem">Lines:</td>
+            <td class="headerCovTableEntryLo">50.0&nbsp;%</td>
+            <td class="headerCovTableEntry">20</td>
+            <td class="headerCovTableEntry">10</td>
+          </tr>
+          <tr>
+            <td class="headerItem">Test Date:</td>
+            <td class="headerValue">2026-12-02 01:22:34</td>
+            <td></td>
+            <td class="headerItem">Functions:</td>
+            <td class="headerCovTableEntryHi">-</td>
+            <td class="headerCovTableEntry">0</td>
+            <td class="headerCovTableEntry">0</td>
+          </tr>
+                  <tr><td><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+                </table>
+              </td>
+            </tr>
+
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+          </table>
+
+          <table cellpadding=0 cellspacing=0 border=0>
+            <tr>
+              <td><br></td>
+            </tr>
+            <tr>
+              <td>
+<pre class="sourceHeading">            Line data    Source code</pre>
+<pre class="source">
+<span id="L1"><span class="lineNum">       1</span>              : import '../models/profile.dart';</span>
+<span id="L2"><span class="lineNum">       2</span>              : import '../models/workout.dart';</span>
+<span id="L3"><span class="lineNum">       3</span>              : import '../models/workout_session.dart';</span>
+<span id="L4"><span class="lineNum">       4</span>              : </span>
+<span id="L5"><span class="lineNum">       5</span>              : /// Catálogo de rutinas de VigoriaFit y selección según el perfil del usuario.</span>
+<span id="L6"><span class="lineNum">       6</span>              : class Workouts {</span>
+<span id="L7"><span class="lineNum">       7</span> <span class="tlaUNC">           0 :   Workouts._();</span></span>
+<span id="L8"><span class="lineNum">       8</span>              : </span>
+<span id="L9"><span class="lineNum">       9</span>              :   static const List&lt;Workout&gt; all = [</span>
+<span id="L10"><span class="lineNum">      10</span>              :     // ── En casa (sin gym) ──────────────────────────────────────────────────</span>
+<span id="L11"><span class="lineNum">      11</span>              :     Workout(</span>
+<span id="L12"><span class="lineNum">      12</span>              :       id: 'home_fullbody',</span>
+<span id="L13"><span class="lineNum">      13</span>              :       title: 'Full body en casa',</span>
+<span id="L14"><span class="lineNum">      14</span>              :       focus: 'Cuerpo completo · sin equipo',</span>
+<span id="L15"><span class="lineNum">      15</span>              :       minutes: 30,</span>
+<span id="L16"><span class="lineNum">      16</span>              :       needsGym: false,</span>
+<span id="L17"><span class="lineNum">      17</span>              :       goal: Goal.health,</span>
+<span id="L18"><span class="lineNum">      18</span>              :       exercises: [</span>
+<span id="L19"><span class="lineNum">      19</span>              :         Exercise('Sentadillas', '3 x 15', '', 'squat', [], 60,</span>
+<span id="L20"><span class="lineNum">      20</span>              :             TrackingType.reps,</span>
+<span id="L21"><span class="lineNum">      21</span>              :             'De pie, pies al ancho de hombros. Baja flexionando rodillas hasta '</span>
+<span id="L22"><span class="lineNum">      22</span>              :             '90° o más, mantén el pecho erguido y rodillas alineadas con pies. '</span>
+<span id="L23"><span class="lineNum">      23</span>              :             'Empuja el suelo al subir.'),</span>
+<span id="L24"><span class="lineNum">      24</span>              :         Exercise('Flexiones (o de rodillas)', '3 x 10', '', 'pushup', [], 60,</span>
+<span id="L25"><span class="lineNum">      25</span>              :             TrackingType.reps,</span>
+<span id="L26"><span class="lineNum">      26</span>              :             'Manos al ancho de hombros, cuerpo en línea recta. Baja el pecho '</span>
+<span id="L27"><span class="lineNum">      27</span>              :             'hasta casi tocar el suelo y empuja hacia arriba. Si es difícil, '</span>
+<span id="L28"><span class="lineNum">      28</span>              :             'apoya las rodillas.'),</span>
+<span id="L29"><span class="lineNum">      29</span>              :         Exercise('Plancha', '3 x 30 seg', '', 'plank', [], 45,</span>
+<span id="L30"><span class="lineNum">      30</span>              :             TrackingType.duration,</span>
+<span id="L31"><span class="lineNum">      31</span>              :             'Apoya antebrazos y puntas de pies. Mantén cuerpo rígido en línea '</span>
+<span id="L32"><span class="lineNum">      32</span>              :             'recta de cabeza a talones. Contrae abdomen y glúteos. No dejes '</span>
+<span id="L33"><span class="lineNum">      33</span>              :             'caer las caderas.'),</span>
+<span id="L34"><span class="lineNum">      34</span>              :         Exercise('Zancadas', '3 x 12 c/pierna', '', 'lunge', [], 60,</span>
+<span id="L35"><span class="lineNum">      35</span>              :             TrackingType.reps,</span>
+<span id="L36"><span class="lineNum">      36</span>              :             'De pie, da un paso adelante y baja hasta que ambas rodillas formen '</span>
+<span id="L37"><span class="lineNum">      37</span>              :             '90°. La rodilla trasera casi toca el suelo. Vuelve a la posición '</span>
+<span id="L38"><span class="lineNum">      38</span>              :             'inicial y alterna piernas.'),</span>
+<span id="L39"><span class="lineNum">      39</span>              :         Exercise('Puente de glúteo', '3 x 15', '', 'glute_bridge', [], 45,</span>
+<span id="L40"><span class="lineNum">      40</span>              :             TrackingType.reps,</span>
+<span id="L41"><span class="lineNum">      41</span>              :             'Acostado boca arriba, rodillas dobladas, pies apoyados. Eleva las '</span>
+<span id="L42"><span class="lineNum">      42</span>              :             'caderas apretando glúteos hasta alinear hombros-caderas-rodillas. '</span>
+<span id="L43"><span class="lineNum">      43</span>              :             'Baja lentamente.'),</span>
+<span id="L44"><span class="lineNum">      44</span>              :         Exercise('Mountain climbers', '3 x 30 seg', '', 'mountain_climber',</span>
+<span id="L45"><span class="lineNum">      45</span>              :             [HealthCondition.lesionRodilla], 45, TrackingType.duration,</span>
+<span id="L46"><span class="lineNum">      46</span>              :             'En posición de plancha alta, alterna llevando rodillas al pecho de '</span>
+<span id="L47"><span class="lineNum">      47</span>              :             'forma rápida y continua. Mantén caderas niveladas y core firme.'),</span>
+<span id="L48"><span class="lineNum">      48</span>              :       ],</span>
+<span id="L49"><span class="lineNum">      49</span>              :     ),</span>
+<span id="L50"><span class="lineNum">      50</span>              :     Workout(</span>
+<span id="L51"><span class="lineNum">      51</span>              :       id: 'home_hiit',</span>
+<span id="L52"><span class="lineNum">      52</span>              :       title: 'HIIT quema grasa',</span>
+<span id="L53"><span class="lineNum">      53</span>              :       focus: 'Cardio intenso · sin equipo',</span>
+<span id="L54"><span class="lineNum">      54</span>              :       minutes: 20,</span>
+<span id="L55"><span class="lineNum">      55</span>              :       needsGym: false,</span>
+<span id="L56"><span class="lineNum">      56</span>              :       goal: Goal.loseFat,</span>
+<span id="L57"><span class="lineNum">      57</span>              :       level: Level.intermediate,</span>
+<span id="L58"><span class="lineNum">      58</span>              :       exercises: [</span>
+<span id="L59"><span class="lineNum">      59</span>              :         Exercise('Jumping jacks', '40 seg', 'Descansa 20 seg entre cada uno',</span>
+<span id="L60"><span class="lineNum">      60</span>              :             'jumping_jack', [HealthCondition.lesionRodilla], 20,</span>
+<span id="L61"><span class="lineNum">      61</span>              :             TrackingType.duration,</span>
+<span id="L62"><span class="lineNum">      62</span>              :             'De pie, salta abriendo piernas y brazos simultáneamente, luego '</span>
+<span id="L63"><span class="lineNum">      63</span>              :             'vuelve a la posición inicial. Mantén un ritmo constante.'),</span>
+<span id="L64"><span class="lineNum">      64</span>              :         Exercise('Burpees', '40 seg', '', 'pushup',</span>
+<span id="L65"><span class="lineNum">      65</span>              :             [HealthCondition.lesionRodilla], 20, TrackingType.duration,</span>
+<span id="L66"><span class="lineNum">      66</span>              :             'Desde de pie: agáchate, apoya manos, salta pies atrás a plancha, '</span>
+<span id="L67"><span class="lineNum">      67</span>              :             'haz una flexión opcional, salta pies al pecho y salta arriba '</span>
+<span id="L68"><span class="lineNum">      68</span>              :             'con brazos extendidos.'),</span>
+<span id="L69"><span class="lineNum">      69</span>              :         Exercise('Rodillas al pecho', '40 seg', '', 'mountain_climber',</span>
+<span id="L70"><span class="lineNum">      70</span>              :             [HealthCondition.lesionRodilla], 20, TrackingType.duration,</span>
+<span id="L71"><span class="lineNum">      71</span>              :             'De pie, corre en el lugar levantando las rodillas hasta la altura '</span>
+<span id="L72"><span class="lineNum">      72</span>              :             'de la cadera lo más rápido posible. Mantén el torso erguido.'),</span>
+<span id="L73"><span class="lineNum">      73</span>              :         Exercise('Sentadilla con salto', '40 seg', '', 'squat',</span>
+<span id="L74"><span class="lineNum">      74</span>              :             [HealthCondition.lesionRodilla], 20, TrackingType.duration,</span>
+<span id="L75"><span class="lineNum">      75</span>              :             'Realiza una sentadilla completa y al subir explota hacia arriba en '</span>
+<span id="L76"><span class="lineNum">      76</span>              :             'un salto. Aterriza suave con rodillas ligeramente flexionadas.'),</span>
+<span id="L77"><span class="lineNum">      77</span>              :         Exercise('Plancha con toque de hombro', '40 seg', '', 'plank', [], 20,</span>
+<span id="L78"><span class="lineNum">      78</span>              :             TrackingType.duration,</span>
+<span id="L79"><span class="lineNum">      79</span>              :             'En plancha alta (brazos extendidos), toca el hombro opuesto con '</span>
+<span id="L80"><span class="lineNum">      80</span>              :             'una mano alternando lados. Mantén caderas lo más estables posible.'),</span>
+<span id="L81"><span class="lineNum">      81</span>              :         Exercise('Repetir el circuito', '4 vueltas', '', 'run', [], 60,</span>
+<span id="L82"><span class="lineNum">      82</span>              :             TrackingType.reps,</span>
+<span id="L83"><span class="lineNum">      83</span>              :             'Completa todos los ejercicios anteriores como un circuito. Descansa '</span>
+<span id="L84"><span class="lineNum">      84</span>              :             '60-90 segundos entre cada vuelta completa.'),</span>
+<span id="L85"><span class="lineNum">      85</span>              :       ],</span>
+<span id="L86"><span class="lineNum">      86</span>              :     ),</span>
+<span id="L87"><span class="lineNum">      87</span>              :     Workout(</span>
+<span id="L88"><span class="lineNum">      88</span>              :       id: 'home_core',</span>
+<span id="L89"><span class="lineNum">      89</span>              :       title: 'Core y abdomen',</span>
+<span id="L90"><span class="lineNum">      90</span>              :       focus: 'Zona media · sin equipo',</span>
+<span id="L91"><span class="lineNum">      91</span>              :       minutes: 15,</span>
+<span id="L92"><span class="lineNum">      92</span>              :       needsGym: false,</span>
+<span id="L93"><span class="lineNum">      93</span>              :       goal: Goal.maintain,</span>
+<span id="L94"><span class="lineNum">      94</span>              :       exercises: [</span>
+<span id="L95"><span class="lineNum">      95</span>              :         Exercise('Crunch', '3 x 20', '', 'crunch', [], 45, TrackingType.reps,</span>
+<span id="L96"><span class="lineNum">      96</span>              :             'Acostado boca arriba, rodillas dobladas. Eleva los hombros del '</span>
+<span id="L97"><span class="lineNum">      97</span>              :             'suelo contrayendo el abdomen. No jales el cuello con las manos. '</span>
+<span id="L98"><span class="lineNum">      98</span>              :             'Baja controlado.'),</span>
+<span id="L99"><span class="lineNum">      99</span>              :         Exercise('Elevación de piernas', '3 x 15', '', 'crunch', [], 45,</span>
+<span id="L100"><span class="lineNum">     100</span>              :             TrackingType.reps,</span>
+<span id="L101"><span class="lineNum">     101</span>              :             'Acostado boca arriba, manos bajo los glúteos. Eleva las piernas '</span>
+<span id="L102"><span class="lineNum">     102</span>              :             'juntas hasta 90° y baja lentamente sin que toquen el suelo. '</span>
+<span id="L103"><span class="lineNum">     103</span>              :             'Mantén la zona lumbar pegada al piso.'),</span>
+<span id="L104"><span class="lineNum">     104</span>              :         Exercise('Plancha lateral', '3 x 25 seg c/lado', '', 'plank', [], 45,</span>
+<span id="L105"><span class="lineNum">     105</span>              :             TrackingType.duration,</span>
+<span id="L106"><span class="lineNum">     106</span>              :             'Apoya un antebrazo y el borde exterior del pie. Eleva la cadera '</span>
+<span id="L107"><span class="lineNum">     107</span>              :             'formando una línea recta. Mantén el core activo y repite del '</span>
+<span id="L108"><span class="lineNum">     108</span>              :             'otro lado.'),</span>
+<span id="L109"><span class="lineNum">     109</span>              :         Exercise('Bicicleta', '3 x 30 seg', '', 'crunch', [], 45,</span>
+<span id="L110"><span class="lineNum">     110</span>              :             TrackingType.duration,</span>
+<span id="L111"><span class="lineNum">     111</span>              :             'Acostado, manos detrás de la cabeza. Lleva codo derecho hacia '</span>
+<span id="L112"><span class="lineNum">     112</span>              :             'rodilla izquierda mientras extiendes la pierna derecha. Alterna '</span>
+<span id="L113"><span class="lineNum">     113</span>              :             'de forma continua.'),</span>
+<span id="L114"><span class="lineNum">     114</span>              :         Exercise('Plancha', '3 x 40 seg', '', 'plank', [], 45,</span>
+<span id="L115"><span class="lineNum">     115</span>              :             TrackingType.duration,</span>
+<span id="L116"><span class="lineNum">     116</span>              :             'Apoya antebrazos y puntas de pies. Mantén cuerpo rígido en línea '</span>
+<span id="L117"><span class="lineNum">     117</span>              :             'recta de cabeza a talones. Contrae abdomen y glúteos. No dejes '</span>
+<span id="L118"><span class="lineNum">     118</span>              :             'caer las caderas.'),</span>
+<span id="L119"><span class="lineNum">     119</span>              :       ],</span>
+<span id="L120"><span class="lineNum">     120</span>              :     ),</span>
+<span id="L121"><span class="lineNum">     121</span>              :     // ── En gimnasio ────────────────────────────────────────────────────────</span>
+<span id="L122"><span class="lineNum">     122</span>              :     Workout(</span>
+<span id="L123"><span class="lineNum">     123</span>              :       id: 'gym_upper',</span>
+<span id="L124"><span class="lineNum">     124</span>              :       title: 'Tren superior',</span>
+<span id="L125"><span class="lineNum">     125</span>              :       focus: 'Pecho, espalda y brazos · gym',</span>
+<span id="L126"><span class="lineNum">     126</span>              :       minutes: 50,</span>
+<span id="L127"><span class="lineNum">     127</span>              :       needsGym: true,</span>
+<span id="L128"><span class="lineNum">     128</span>              :       goal: Goal.gainMuscle,</span>
+<span id="L129"><span class="lineNum">     129</span>              :       level: Level.intermediate,</span>
+<span id="L130"><span class="lineNum">     130</span>              :       exercises: [</span>
+<span id="L131"><span class="lineNum">     131</span>              :         Exercise('Press banca', '4 x 8-10', '', 'bench_press', [], 90,</span>
+<span id="L132"><span class="lineNum">     132</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L133"><span class="lineNum">     133</span>              :             'Acostado en el banco, agarra la barra al ancho de hombros. Baja '</span>
+<span id="L134"><span class="lineNum">     134</span>              :             'la barra controlado hasta el pecho y empuja hacia arriba. Mantén '</span>
+<span id="L135"><span class="lineNum">     135</span>              :             'los pies firmes en el suelo.'),</span>
+<span id="L136"><span class="lineNum">     136</span>              :         Exercise('Remo con barra', '4 x 10', '', 'row',</span>
+<span id="L137"><span class="lineNum">     137</span>              :             [HealthCondition.lesionEspalda], 90, TrackingType.repsAndLoad,</span>
+<span id="L138"><span class="lineNum">     138</span>              :             'Inclinado hacia adelante ~45°, agarra la barra. Lleva la barra '</span>
+<span id="L139"><span class="lineNum">     139</span>              :             'hacia el abdomen apretando la espalda. Baja controlado. Mantén '</span>
+<span id="L140"><span class="lineNum">     140</span>              :             'la espalda recta durante todo el movimiento.'),</span>
+<span id="L141"><span class="lineNum">     141</span>              :         Exercise('Press militar', '3 x 10', '', 'shoulder_press', [], 90,</span>
+<span id="L142"><span class="lineNum">     142</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L143"><span class="lineNum">     143</span>              :             'De pie o sentado, barra o mancuernas a nivel de hombros. Empuja '</span>
+<span id="L144"><span class="lineNum">     144</span>              :             'hacia arriba hasta extender los brazos. Baja controlado hasta la '</span>
+<span id="L145"><span class="lineNum">     145</span>              :             'altura de la barbilla.'),</span>
+<span id="L146"><span class="lineNum">     146</span>              :         Exercise('Jalón al pecho', '3 x 12', '', 'shoulder_press', [], 75,</span>
+<span id="L147"><span class="lineNum">     147</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L148"><span class="lineNum">     148</span>              :             'Sentado en la máquina de jalón, agarra la barra ancha. Jala hacia '</span>
+<span id="L149"><span class="lineNum">     149</span>              :             'el pecho apretando los codos hacia abajo. Extiende los brazos '</span>
+<span id="L150"><span class="lineNum">     150</span>              :             'lentamente al soltar.'),</span>
+<span id="L151"><span class="lineNum">     151</span>              :         Exercise('Curl bíceps', '3 x 12', '', 'bicep_curl', [], 60,</span>
+<span id="L152"><span class="lineNum">     152</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L153"><span class="lineNum">     153</span>              :             'De pie, mancuernas o barra con agarre supino. Flexiona los codos '</span>
+<span id="L154"><span class="lineNum">     154</span>              :             'llevando el peso al hombro. No balancees el torso. Baja lentamente.'),</span>
+<span id="L155"><span class="lineNum">     155</span>              :         Exercise('Extensión tríceps polea', '3 x 12', '', 'row', [], 60,</span>
+<span id="L156"><span class="lineNum">     156</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L157"><span class="lineNum">     157</span>              :             'De pie frente a la polea alta, agarra la cuerda con ambas manos. '</span>
+<span id="L158"><span class="lineNum">     158</span>              :             'Extiende los codos hacia abajo manteniendo los brazos pegados al '</span>
+<span id="L159"><span class="lineNum">     159</span>              :             'cuerpo. Regresa controlado.'),</span>
+<span id="L160"><span class="lineNum">     160</span>              :       ],</span>
+<span id="L161"><span class="lineNum">     161</span>              :     ),</span>
+<span id="L162"><span class="lineNum">     162</span>              :     Workout(</span>
+<span id="L163"><span class="lineNum">     163</span>              :       id: 'gym_lower',</span>
+<span id="L164"><span class="lineNum">     164</span>              :       title: 'Tren inferior',</span>
+<span id="L165"><span class="lineNum">     165</span>              :       focus: 'Piernas y glúteo · gym',</span>
+<span id="L166"><span class="lineNum">     166</span>              :       minutes: 50,</span>
+<span id="L167"><span class="lineNum">     167</span>              :       needsGym: true,</span>
+<span id="L168"><span class="lineNum">     168</span>              :       goal: Goal.gainMuscle,</span>
+<span id="L169"><span class="lineNum">     169</span>              :       level: Level.intermediate,</span>
+<span id="L170"><span class="lineNum">     170</span>              :       exercises: [</span>
+<span id="L171"><span class="lineNum">     171</span>              :         Exercise('Sentadilla con barra', '4 x 8-10', '', 'squat', [], 120,</span>
+<span id="L172"><span class="lineNum">     172</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L173"><span class="lineNum">     173</span>              :             'Barra sobre trapecios, pies al ancho de hombros. Baja con el '</span>
+<span id="L174"><span class="lineNum">     174</span>              :             'pecho erguido hasta que muslos queden paralelos al suelo. Empuja '</span>
+<span id="L175"><span class="lineNum">     175</span>              :             'desde los talones al subir.'),</span>
+<span id="L176"><span class="lineNum">     176</span>              :         Exercise('Prensa', '4 x 12', '', 'squat', [], 90,</span>
+<span id="L177"><span class="lineNum">     177</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L178"><span class="lineNum">     178</span>              :             'Sentado en la máquina, pies al ancho de hombros en la plataforma. '</span>
+<span id="L179"><span class="lineNum">     179</span>              :             'Baja el peso flexionando rodillas a 90° y empuja hasta casi '</span>
+<span id="L180"><span class="lineNum">     180</span>              :             'extender las piernas (sin bloquear rodillas).'),</span>
+<span id="L181"><span class="lineNum">     181</span>              :         Exercise('Peso muerto rumano', '3 x 10', '', 'deadlift',</span>
+<span id="L182"><span class="lineNum">     182</span>              :             [HealthCondition.lesionEspalda], 90, TrackingType.repsAndLoad,</span>
+<span id="L183"><span class="lineNum">     183</span>              :             'De pie, barra frente a muslos. Desliza la barra por las piernas '</span>
+<span id="L184"><span class="lineNum">     184</span>              :             'inclinando el torso hacia adelante con la espalda recta. Baja '</span>
+<span id="L185"><span class="lineNum">     185</span>              :             'hasta sentir estiramiento en isquiotibiales, luego sube.'),</span>
+<span id="L186"><span class="lineNum">     186</span>              :         Exercise('Extensión de cuádriceps', '3 x 15', '', 'squat', [], 60,</span>
+<span id="L187"><span class="lineNum">     187</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L188"><span class="lineNum">     188</span>              :             'Sentado en la máquina de extensión, extiende las piernas hasta '</span>
+<span id="L189"><span class="lineNum">     189</span>              :             'alinearlas con el torso. Mantén un segundo en la cima y baja '</span>
+<span id="L190"><span class="lineNum">     190</span>              :             'controlado. No bloquees las rodillas.'),</span>
+<span id="L191"><span class="lineNum">     191</span>              :         Exercise('Curl femoral', '3 x 15', '', 'deadlift', [], 60,</span>
+<span id="L192"><span class="lineNum">     192</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L193"><span class="lineNum">     193</span>              :             'Acostado boca abajo en la máquina, flexiona las rodillas llevando '</span>
+<span id="L194"><span class="lineNum">     194</span>              :             'los talones hacia los glúteos. Baja controlado sin rebotar.'),</span>
+<span id="L195"><span class="lineNum">     195</span>              :         Exercise('Elevación de gemelos', '4 x 20', '', 'calf_raise', [], 45,</span>
+<span id="L196"><span class="lineNum">     196</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L197"><span class="lineNum">     197</span>              :             'De pie en la máquina o escalón, eleva los talones lo máximo '</span>
+<span id="L198"><span class="lineNum">     198</span>              :             'posible contrayendo los gemelos. Baja lentamente hasta sentir '</span>
+<span id="L199"><span class="lineNum">     199</span>              :             'estiramiento completo.'),</span>
+<span id="L200"><span class="lineNum">     200</span>              :       ],</span>
+<span id="L201"><span class="lineNum">     201</span>              :     ),</span>
+<span id="L202"><span class="lineNum">     202</span>              :     Workout(</span>
+<span id="L203"><span class="lineNum">     203</span>              :       id: 'gym_fullbody',</span>
+<span id="L204"><span class="lineNum">     204</span>              :       title: 'Full body gym',</span>
+<span id="L205"><span class="lineNum">     205</span>              :       focus: 'Cuerpo completo · gym',</span>
+<span id="L206"><span class="lineNum">     206</span>              :       minutes: 45,</span>
+<span id="L207"><span class="lineNum">     207</span>              :       needsGym: true,</span>
+<span id="L208"><span class="lineNum">     208</span>              :       goal: Goal.health,</span>
+<span id="L209"><span class="lineNum">     209</span>              :       exercises: [</span>
+<span id="L210"><span class="lineNum">     210</span>              :         Exercise('Sentadilla', '3 x 10', '', 'squat', [], 90,</span>
+<span id="L211"><span class="lineNum">     211</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L212"><span class="lineNum">     212</span>              :             'Barra sobre trapecios o mancuernas a los lados. Baja con pecho '</span>
+<span id="L213"><span class="lineNum">     213</span>              :             'erguido hasta 90° de rodilla y empuja desde los talones al subir.'),</span>
+<span id="L214"><span class="lineNum">     214</span>              :         Exercise('Press banca', '3 x 10', '', 'bench_press', [], 90,</span>
+<span id="L215"><span class="lineNum">     215</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L216"><span class="lineNum">     216</span>              :             'Acostado en el banco, baja la barra o mancuernas controlado hasta '</span>
+<span id="L217"><span class="lineNum">     217</span>              :             'el pecho y empuja hacia arriba. Mantén los pies firmes en el suelo.'),</span>
+<span id="L218"><span class="lineNum">     218</span>              :         Exercise('Remo máquina', '3 x 12', '', 'row', [], 75,</span>
+<span id="L219"><span class="lineNum">     219</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L220"><span class="lineNum">     220</span>              :             'Sentado en la máquina de remo, jala los agarres hacia el abdomen '</span>
+<span id="L221"><span class="lineNum">     221</span>              :             'apretando los omóplatos. Extiende los brazos controlado al soltar.'),</span>
+<span id="L222"><span class="lineNum">     222</span>              :         Exercise('Press hombro mancuernas', '3 x 12', '', 'shoulder_press',</span>
+<span id="L223"><span class="lineNum">     223</span>              :             [], 75, TrackingType.repsAndLoad,</span>
+<span id="L224"><span class="lineNum">     224</span>              :             'Sentado o de pie, mancuernas a nivel de hombros. Empuja hacia '</span>
+<span id="L225"><span class="lineNum">     225</span>              :             'arriba hasta casi extender los brazos. Baja controlado.'),</span>
+<span id="L226"><span class="lineNum">     226</span>              :         Exercise('Plancha', '3 x 40 seg', '', 'plank', [], 45,</span>
+<span id="L227"><span class="lineNum">     227</span>              :             TrackingType.duration,</span>
+<span id="L228"><span class="lineNum">     228</span>              :             'Apoya antebrazos y puntas de pies. Mantén cuerpo rígido en línea '</span>
+<span id="L229"><span class="lineNum">     229</span>              :             'recta. Contrae abdomen y glúteos durante todo el tiempo.'),</span>
+<span id="L230"><span class="lineNum">     230</span>              :         Exercise('Cardio (cinta/elíptica)', '10 min', '', 'run', [], 0,</span>
+<span id="L231"><span class="lineNum">     231</span>              :             TrackingType.duration,</span>
+<span id="L232"><span class="lineNum">     232</span>              :             'Realiza 10 minutos de cardio a ritmo moderado (zona 2: puedes '</span>
+<span id="L233"><span class="lineNum">     233</span>              :             'mantener una conversación). Ideal para activar o como vuelta a la calma.'),</span>
+<span id="L234"><span class="lineNum">     234</span>              :       ],</span>
+<span id="L235"><span class="lineNum">     235</span>              :     ),</span>
+<span id="L236"><span class="lineNum">     236</span>              :     Workout(</span>
+<span id="L237"><span class="lineNum">     237</span>              :       id: 'gym_cardio',</span>
+<span id="L238"><span class="lineNum">     238</span>              :       title: 'Cardio + tonificación',</span>
+<span id="L239"><span class="lineNum">     239</span>              :       focus: 'Quema grasa · gym',</span>
+<span id="L240"><span class="lineNum">     240</span>              :       minutes: 40,</span>
+<span id="L241"><span class="lineNum">     241</span>              :       needsGym: true,</span>
+<span id="L242"><span class="lineNum">     242</span>              :       goal: Goal.loseFat,</span>
+<span id="L243"><span class="lineNum">     243</span>              :       exercises: [</span>
+<span id="L244"><span class="lineNum">     244</span>              :         Exercise('Cinta o elíptica', '15 min', 'Ritmo moderado-alto', 'run',</span>
+<span id="L245"><span class="lineNum">     245</span>              :             [], 60, TrackingType.duration,</span>
+<span id="L246"><span class="lineNum">     246</span>              :             'Mantén una intensidad moderada-alta donde puedas hablar con '</span>
+<span id="L247"><span class="lineNum">     247</span>              :             'esfuerzo. Alterna intervalos de 2 min rápido y 1 min moderado '</span>
+<span id="L248"><span class="lineNum">     248</span>              :             'para maximizar la quema de calorías.'),</span>
+<span id="L249"><span class="lineNum">     249</span>              :         Exercise('Sentadilla goblet', '3 x 15', '', 'squat', [], 60,</span>
+<span id="L250"><span class="lineNum">     250</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L251"><span class="lineNum">     251</span>              :             'Sostén una mancuerna o kettlebell con ambas manos frente al pecho. '</span>
+<span id="L252"><span class="lineNum">     252</span>              :             'Realiza sentadilla profunda manteniendo el torso erguido y los '</span>
+<span id="L253"><span class="lineNum">     253</span>              :             'codos entre las rodillas.'),</span>
+<span id="L254"><span class="lineNum">     254</span>              :         Exercise('Remo máquina', '3 x 15', '', 'row', [], 60,</span>
+<span id="L255"><span class="lineNum">     255</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L256"><span class="lineNum">     256</span>              :             'Sentado en la máquina de remo, jala los agarres hacia el abdomen '</span>
+<span id="L257"><span class="lineNum">     257</span>              :             'apretando los omóplatos. Extiende los brazos controlado al soltar.'),</span>
+<span id="L258"><span class="lineNum">     258</span>              :         Exercise('Press hombro', '3 x 12', '', 'shoulder_press', [], 60,</span>
+<span id="L259"><span class="lineNum">     259</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L260"><span class="lineNum">     260</span>              :             'Sentado o de pie con mancuernas a nivel de hombros. Empuja hacia '</span>
+<span id="L261"><span class="lineNum">     261</span>              :             'arriba hasta casi extender los brazos. Baja controlado hasta '</span>
+<span id="L262"><span class="lineNum">     262</span>              :             'la altura de los oídos.'),</span>
+<span id="L263"><span class="lineNum">     263</span>              :         Exercise('Abdominales en máquina', '3 x 20', '', 'crunch', [], 45,</span>
+<span id="L264"><span class="lineNum">     264</span>              :             TrackingType.repsAndLoad,</span>
+<span id="L265"><span class="lineNum">     265</span>              :             'Sentado en la máquina de abdominales, ajusta el peso. Flexiona '</span>
+<span id="L266"><span class="lineNum">     266</span>              :             'el torso contrayendo el abdomen y regresa controlado a la posición '</span>
+<span id="L267"><span class="lineNum">     267</span>              :             'inicial.'),</span>
+<span id="L268"><span class="lineNum">     268</span>              :       ],</span>
+<span id="L269"><span class="lineNum">     269</span>              :     ),</span>
+<span id="L270"><span class="lineNum">     270</span>              :     Workout(</span>
+<span id="L271"><span class="lineNum">     271</span>              :       id: 'home_mobility',</span>
+<span id="L272"><span class="lineNum">     272</span>              :       title: 'Movilidad y estiramiento',</span>
+<span id="L273"><span class="lineNum">     273</span>              :       focus: 'Recuperación · sin equipo',</span>
+<span id="L274"><span class="lineNum">     274</span>              :       minutes: 15,</span>
+<span id="L275"><span class="lineNum">     275</span>              :       needsGym: false,</span>
+<span id="L276"><span class="lineNum">     276</span>              :       goal: Goal.health,</span>
+<span id="L277"><span class="lineNum">     277</span>              :       exercises: [</span>
+<span id="L278"><span class="lineNum">     278</span>              :         Exercise('Estiramiento de cuello y hombros', '2 min', '', 'stretch',</span>
+<span id="L279"><span class="lineNum">     279</span>              :             [], 30, TrackingType.duration,</span>
+<span id="L280"><span class="lineNum">     280</span>              :             'Inclina la cabeza hacia un lado sosteniendo con la mano opuesta. '</span>
+<span id="L281"><span class="lineNum">     281</span>              :             'Mantén 20-30 seg. Realiza círculos lentos de hombros hacia '</span>
+<span id="L282"><span class="lineNum">     282</span>              :             'adelante y atrás.'),</span>
+<span id="L283"><span class="lineNum">     283</span>              :         Exercise('Gato-camello', '10 reps', '', 'cat_cow', [], 30,</span>
+<span id="L284"><span class="lineNum">     284</span>              :             TrackingType.reps,</span>
+<span id="L285"><span class="lineNum">     285</span>              :             'En cuatro apoyos, alterna arquear la espalda hacia el techo '</span>
+<span id="L286"><span class="lineNum">     286</span>              :             '(gato) y hundirla hacia el suelo (camello). Sincroniza con la '</span>
+<span id="L287"><span class="lineNum">     287</span>              :             'respiración. Mueve toda la columna.'),</span>
+<span id="L288"><span class="lineNum">     288</span>              :         Exercise('Estiramiento de isquiotibiales', '30 seg c/lado', '',</span>
+<span id="L289"><span class="lineNum">     289</span>              :             'stretch', [], 20, TrackingType.duration,</span>
+<span id="L290"><span class="lineNum">     290</span>              :             'Acostado, lleva una pierna hacia el pecho con las manos detrás '</span>
+<span id="L291"><span class="lineNum">     291</span>              :             'del muslo. O sentado, estira las piernas y alcanza los pies. '</span>
+<span id="L292"><span class="lineNum">     292</span>              :             'Mantén la espalda recta.'),</span>
+<span id="L293"><span class="lineNum">     293</span>              :         Exercise('Rotación de cadera', '10 c/lado', '', 'cat_cow', [], 30,</span>
+<span id="L294"><span class="lineNum">     294</span>              :             TrackingType.reps,</span>
+<span id="L295"><span class="lineNum">     295</span>              :             'De pie, manos en la cadera. Realiza círculos amplios con las '</span>
+<span id="L296"><span class="lineNum">     296</span>              :             'caderas en sentido horario y luego antihorario. Mantén los pies '</span>
+<span id="L297"><span class="lineNum">     297</span>              :             'fijos en el suelo.'),</span>
+<span id="L298"><span class="lineNum">     298</span>              :         Exercise('Respiración profunda', '2 min', '', 'breathing', [], 0,</span>
+<span id="L299"><span class="lineNum">     299</span>              :             TrackingType.duration,</span>
+<span id="L300"><span class="lineNum">     300</span>              :             'Siéntate o acuéstate cómodamente. Inhala profundo por la nariz '</span>
+<span id="L301"><span class="lineNum">     301</span>              :             '4 seg, mantén 2 seg, exhala lentamente por la boca 6 seg. '</span>
+<span id="L302"><span class="lineNum">     302</span>              :             'Repite relajando el cuerpo progresivamente.'),</span>
+<span id="L303"><span class="lineNum">     303</span>              :       ],</span>
+<span id="L304"><span class="lineNum">     304</span>              :     ),</span>
+<span id="L305"><span class="lineNum">     305</span>              :   ];</span>
+<span id="L306"><span class="lineNum">     306</span>              : </span>
+<span id="L307"><span class="lineNum">     307</span> <span class="tlaUNC">           0 :   static Workout byId(String id) =&gt;</span></span>
+<span id="L308"><span class="lineNum">     308</span> <span class="tlaUNC">           0 :       all.firstWhere((w) =&gt; w.id == id, orElse: () =&gt; all.first);</span></span>
+<span id="L309"><span class="lineNum">     309</span>              : </span>
+<span id="L310"><span class="lineNum">     310</span>              :   /// Rutinas recomendadas para el perfil: filtra por lugar (gym/casa) y ordena</span>
+<span id="L311"><span class="lineNum">     311</span>              :   /// poniendo primero las que calzan con el objetivo del usuario.</span>
+<span id="L312"><span class="lineNum">     312</span> <span class="tlaUNC">           0 :   static List&lt;Workout&gt; forProfile(Profile p) {</span></span>
+<span id="L313"><span class="lineNum">     313</span> <span class="tlaUNC">           0 :     final pool = all.where((w) =&gt; p.hasGym || !w.needsGym).toList();</span></span>
+<span id="L314"><span class="lineNum">     314</span> <span class="tlaUNC">           0 :     pool.sort((a, b) {</span></span>
+<span id="L315"><span class="lineNum">     315</span> <span class="tlaUNC">           0 :       final aw = a.goal == p.goal ? 0 : 1;</span></span>
+<span id="L316"><span class="lineNum">     316</span> <span class="tlaUNC">           0 :       final bw = b.goal == p.goal ? 0 : 1;</span></span>
+<span id="L317"><span class="lineNum">     317</span> <span class="tlaUNC">           0 :       return aw.compareTo(bw);</span></span>
+<span id="L318"><span class="lineNum">     318</span>              :     });</span>
+<span id="L319"><span class="lineNum">     319</span>              :     return pool;</span>
+<span id="L320"><span class="lineNum">     320</span>              :   }</span>
+<span id="L321"><span class="lineNum">     321</span>              : </span>
+<span id="L322"><span class="lineNum">     322</span>              :   /// Filtra por criterios separados: objetivo, nivel y equipamiento.</span>
+<span id="L323"><span class="lineNum">     323</span>              :   /// Cada criterio es independiente. Si no hay resultados, devuelve lista vacía</span>
+<span id="L324"><span class="lineNum">     324</span>              :   /// (no relaja filtros silenciosamente).</span>
+<span id="L325"><span class="lineNum">     325</span> <span class="tlaGNC">           1 :   static List&lt;Workout&gt; filtered({</span></span>
+<span id="L326"><span class="lineNum">     326</span>              :     bool? needsGym,</span>
+<span id="L327"><span class="lineNum">     327</span>              :     Goal? goal,</span>
+<span id="L328"><span class="lineNum">     328</span>              :     Level? level,</span>
+<span id="L329"><span class="lineNum">     329</span>              :     Profile? profile,</span>
+<span id="L330"><span class="lineNum">     330</span>              :   }) {</span>
+<span id="L331"><span class="lineNum">     331</span> <span class="tlaGNC">           1 :     var pool = all.toList();</span></span>
+<span id="L332"><span class="lineNum">     332</span>              : </span>
+<span id="L333"><span class="lineNum">     333</span>              :     // Equipamiento</span>
+<span id="L334"><span class="lineNum">     334</span>              :     if (needsGym != null) {</span>
+<span id="L335"><span class="lineNum">     335</span> <span class="tlaGNC">           5 :       pool = pool.where((w) =&gt; w.needsGym == needsGym).toList();</span></span>
+<span id="L336"><span class="lineNum">     336</span>              :     } else if (profile != null) {</span>
+<span id="L337"><span class="lineNum">     337</span> <span class="tlaGNC">           4 :       pool = pool.where((w) =&gt; profile.hasGym || !w.needsGym).toList();</span></span>
+<span id="L338"><span class="lineNum">     338</span>              :     }</span>
+<span id="L339"><span class="lineNum">     339</span>              : </span>
+<span id="L340"><span class="lineNum">     340</span>              :     // Objetivo</span>
+<span id="L341"><span class="lineNum">     341</span>              :     if (goal != null) {</span>
+<span id="L342"><span class="lineNum">     342</span> <span class="tlaGNC">           5 :       pool = pool.where((w) =&gt; w.goal == goal).toList();</span></span>
+<span id="L343"><span class="lineNum">     343</span>              :     }</span>
+<span id="L344"><span class="lineNum">     344</span>              : </span>
+<span id="L345"><span class="lineNum">     345</span>              :     // Nivel: incluye rutinas sin nivel especificado y las del nivel solicitado</span>
+<span id="L346"><span class="lineNum">     346</span>              :     if (level != null) {</span>
+<span id="L347"><span class="lineNum">     347</span> <span class="tlaGNC">           6 :       pool = pool.where((w) =&gt; w.level == null || w.level == level).toList();</span></span>
+<span id="L348"><span class="lineNum">     348</span>              :     }</span>
+<span id="L349"><span class="lineNum">     349</span>              : </span>
+<span id="L350"><span class="lineNum">     350</span>              :     // Filtro de salud: excluye ejercicios que el perfil debería evitar</span>
+<span id="L351"><span class="lineNum">     351</span>              :     // (la lista de rutinas no se altera; la UI ya los marca con advertencia)</span>
+<span id="L352"><span class="lineNum">     352</span>              : </span>
+<span id="L353"><span class="lineNum">     353</span>              :     // Ordenar: primero las que calzan con el objetivo del perfil</span>
+<span id="L354"><span class="lineNum">     354</span>              :     if (profile != null) {</span>
+<span id="L355"><span class="lineNum">     355</span> <span class="tlaGNC">           2 :       pool.sort((a, b) {</span></span>
+<span id="L356"><span class="lineNum">     356</span> <span class="tlaGNC">           3 :         final ag = a.goal == profile.goal ? 0 : 1;</span></span>
+<span id="L357"><span class="lineNum">     357</span> <span class="tlaGNC">           3 :         final bg = b.goal == profile.goal ? 0 : 1;</span></span>
+<span id="L358"><span class="lineNum">     358</span> <span class="tlaGNC">           1 :         return ag.compareTo(bg);</span></span>
+<span id="L359"><span class="lineNum">     359</span>              :       });</span>
+<span id="L360"><span class="lineNum">     360</span>              :     }</span>
+<span id="L361"><span class="lineNum">     361</span>              :     return pool;</span>
+<span id="L362"><span class="lineNum">     362</span>              :   }</span>
+<span id="L363"><span class="lineNum">     363</span>              : </span>
+<span id="L364"><span class="lineNum">     364</span>              :   /// Rutina &quot;de hoy&quot;: la primera recomendada para el perfil.</span>
+<span id="L365"><span class="lineNum">     365</span> <span class="tlaUNC">           0 :   static Workout todayFor(Profile p) =&gt; forProfile(p).first;</span></span>
+<span id="L366"><span class="lineNum">     366</span>              : }</span>
+        </pre>
+              </td>
+            </tr>
+          </table>
+          <br>
+
+          <table width="100%" border=0 cellspacing=0 cellpadding=0>
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+            <tr><td class="versionInfo">Generated by: <a href="https://github.com//linux-test-project/lcov" target="_parent">LCOV version 2.0-1</a></td></tr>
+          </table>
+          <br>
+
+</body>
+</html>
