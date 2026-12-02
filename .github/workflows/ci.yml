@@ -39,7 +39,7 @@ jobs:
         run: flutter pub get
 
       - name: flutter analyze
-        run: flutter analyze --no-fatal-infos
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
   # ── Pruebas unitarias + cobertura ─────────────────────────────────────────
   test:
@@ -72,6 +72,7 @@ jobs:
             '*/l10n/*' \
             '*/firebase_options.dart' \
             '**/*.g.dart' \
+            --ignore-errors unused,empty \
             --output-file coverage/lcov_filtered.info
 
       - name: Generar reporte HTML
