@@ -1,0 +1,1 @@
+genhtml /Users/cristophercortinez/Desktop/Programacion/vigoriafit/coverage/lcov_filtered.info --output-directory /Users/cristophercortinez/Desktop/Programacion/vigoriafit/docs/evidencias_academicas/coverage --title 'VigoriaFit rc9 — Cobertura' --legend

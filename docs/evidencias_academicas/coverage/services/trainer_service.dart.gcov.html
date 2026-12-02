@@ -1,0 +1,595 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+
+<html lang="en">
+
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  <title>LCOV - VigoriaFit rc9 — Cobertura - services/trainer_service.dart</title>
+  <link rel="stylesheet" type="text/css" href="../gcov.css">
+</head>
+
+<body>
+
+          <table width="100%" border=0 cellspacing=0 cellpadding=0>
+            <tr><td class="title">LCOV - code coverage report</td></tr>
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+
+            <tr>
+              <td width="100%">
+                <table cellpadding=1 border=0 width="100%">
+          <tr>
+            <td width="10%" class="headerItem">Current view:</td>
+            <td width="10%" class="headerValue"><a href="../index.html" title="Click to go to top-level">top level</a> - <a href="index.html" title="Click to go to directory services">services</a> - trainer_service.dart</td>
+            <td width="5%"></td>
+            <td width="5%"></td>
+            <td width="5%" class="headerCovTableHead">Coverage</td>
+            <td width="5%" class="headerCovTableHead" title="Covered + Uncovered code">Total</td>
+            <td width="5%" class="headerCovTableHead" title="Exercised code only">Hit</td>
+          </tr>
+          <tr>
+            <td class="headerItem">Test:</td>
+            <td class="headerValue">VigoriaFit rc9 — Cobertura</td>
+            <td></td>
+            <td class="headerItem">Lines:</td>
+            <td class="headerCovTableEntryLo">2.7&nbsp;%</td>
+            <td class="headerCovTableEntry">258</td>
+            <td class="headerCovTableEntry">7</td>
+          </tr>
+          <tr>
+            <td class="headerItem">Test Date:</td>
+            <td class="headerValue">2026-12-01 22:15:42</td>
+            <td></td>
+            <td class="headerItem">Functions:</td>
+            <td class="headerCovTableEntryHi">-</td>
+            <td class="headerCovTableEntry">0</td>
+            <td class="headerCovTableEntry">0</td>
+          </tr>
+          <tr>
+            <td class="headerItem">Legend:</td>
+            <td class="headerValueLeg">            Lines:&nbsp&nbsp&nbsp&nbsp
+            <span class="coverLegendCov">hit</span>
+            <span class="coverLegendNoCov">not hit</span>
+</td>
+            <td></td>
+          </tr>
+                  <tr><td><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+                </table>
+              </td>
+            </tr>
+
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+          </table>
+
+          <table cellpadding=0 cellspacing=0 border=0>
+            <tr>
+              <td><br></td>
+            </tr>
+            <tr>
+              <td>
+<pre class="sourceHeading">            Line data    Source code</pre>
+<pre class="source">
+<span id="L1"><span class="lineNum">       1</span>              : import 'dart:math';</span>
+<span id="L2"><span class="lineNum">       2</span>              : </span>
+<span id="L3"><span class="lineNum">       3</span>              : import 'package:cloud_firestore/cloud_firestore.dart';</span>
+<span id="L4"><span class="lineNum">       4</span>              : import 'package:cloud_functions/cloud_functions.dart';</span>
+<span id="L5"><span class="lineNum">       5</span>              : import 'package:firebase_auth/firebase_auth.dart';</span>
+<span id="L6"><span class="lineNum">       6</span>              : import 'package:flutter/foundation.dart';</span>
+<span id="L7"><span class="lineNum">       7</span>              : </span>
+<span id="L8"><span class="lineNum">       8</span>              : import '../models/assignment.dart';</span>
+<span id="L9"><span class="lineNum">       9</span>              : import '../models/workout.dart';</span>
+<span id="L10"><span class="lineNum">      10</span>              : </span>
+<span id="L11"><span class="lineNum">      11</span>              : /// Un alumno dentro de un grupo, con su adherencia calculada.</span>
+<span id="L12"><span class="lineNum">      12</span>              : class GroupMember {</span>
+<span id="L13"><span class="lineNum">      13</span>              :   final String userId;</span>
+<span id="L14"><span class="lineNum">      14</span>              :   final String name;</span>
+<span id="L15"><span class="lineNum">      15</span>              :   final DateTime joinedAt;</span>
+<span id="L16"><span class="lineNum">      16</span>              :   DateTime? lastWorkoutAt;</span>
+<span id="L17"><span class="lineNum">      17</span>              :   final Set&lt;String&gt; _trainingDays = {}; // fechas únicas 'yyyy-MM-dd'</span>
+<span id="L18"><span class="lineNum">      18</span>              : </span>
+<span id="L19"><span class="lineNum">      19</span> <span class="tlaGNC">           2 :   GroupMember({</span></span>
+<span id="L20"><span class="lineNum">      20</span>              :     required this.userId,</span>
+<span id="L21"><span class="lineNum">      21</span>              :     required this.name,</span>
+<span id="L22"><span class="lineNum">      22</span>              :     required this.joinedAt,</span>
+<span id="L23"><span class="lineNum">      23</span>              :   });</span>
+<span id="L24"><span class="lineNum">      24</span>              : </span>
+<span id="L25"><span class="lineNum">      25</span>              :   /// Días únicos de entrenamiento en la semana consultada.</span>
+<span id="L26"><span class="lineNum">      26</span> <span class="tlaGNC">           6 :   int get trainingDaysThisWeek =&gt; _trainingDays.length;</span></span>
+<span id="L27"><span class="lineNum">      27</span>              : </span>
+<span id="L28"><span class="lineNum">      28</span>              :   /// Registra una sesión completada; deduplicada por fecha (días únicos).</span>
+<span id="L29"><span class="lineNum">      29</span> <span class="tlaGNC">           2 :   void recordCompletion(DateTime at) {</span></span>
+<span id="L30"><span class="lineNum">      30</span>              :     final key =</span>
+<span id="L31"><span class="lineNum">      31</span> <span class="tlaGNC">          16 :         '${at.year}-${at.month.toString().padLeft(2, '0')}-${at.day.toString().padLeft(2, '0')}';</span></span>
+<span id="L32"><span class="lineNum">      32</span> <span class="tlaGNC">           4 :     _trainingDays.add(key);</span></span>
+<span id="L33"><span class="lineNum">      33</span> <span class="tlaGNC">           6 :     if (lastWorkoutAt == null || at.isAfter(lastWorkoutAt!)) {</span></span>
+<span id="L34"><span class="lineNum">      34</span> <span class="tlaGNC">           2 :       lastWorkoutAt = at;</span></span>
+<span id="L35"><span class="lineNum">      35</span>              :     }</span>
+<span id="L36"><span class="lineNum">      36</span>              :   }</span>
+<span id="L37"><span class="lineNum">      37</span>              : }</span>
+<span id="L38"><span class="lineNum">      38</span>              : </span>
+<span id="L39"><span class="lineNum">      39</span>              : /// Rol entrenador: crear un grupo, que alumnos se unan con un código, asignar</span>
+<span id="L40"><span class="lineNum">      40</span>              : /// rutinas del catálogo existente al grupo, y ver la adherencia de cada</span>
+<span id="L41"><span class="lineNum">      41</span>              : /// alumno (entrenamientos que de verdad completaron).</span>
+<span id="L42"><span class="lineNum">      42</span>              : ///</span>
+<span id="L43"><span class="lineNum">      43</span>              : /// Usa UID de Firebase Auth. El permiso de entrenador se valida en las reglas</span>
+<span id="L44"><span class="lineNum">      44</span>              : /// mediante una custom claim administrada fuera de la aplicación.</span>
+<span id="L45"><span class="lineNum">      45</span>              : class TrainerService {</span>
+<span id="L46"><span class="lineNum">      46</span> <span class="tlaUNC">           0 :   TrainerService._();</span></span>
+<span id="L47"><span class="lineNum">      47</span>              : </span>
+<span id="L48"><span class="lineNum">      48</span> <span class="tlaUNC">           0 :   static final _db = FirebaseFirestore.instance;</span></span>
+<span id="L49"><span class="lineNum">      49</span> <span class="tlaUNC">           0 :   static CollectionReference&lt;Map&lt;String, dynamic&gt;&gt; get _groups =&gt;</span></span>
+<span id="L50"><span class="lineNum">      50</span> <span class="tlaUNC">           0 :       _db.collection('groups');</span></span>
+<span id="L51"><span class="lineNum">      51</span>              : </span>
+<span id="L52"><span class="lineNum">      52</span>              :   /// Crea un grupo nuevo y devuelve (groupId, código de 6 dígitos).</span>
+<span id="L53"><span class="lineNum">      53</span> <span class="tlaUNC">           0 :   static Future&lt;(String, String)&gt; createGroup(String trainerName) async {</span></span>
+<span id="L54"><span class="lineNum">      54</span> <span class="tlaUNC">           0 :     final user = FirebaseAuth.instance.currentUser;</span></span>
+<span id="L55"><span class="lineNum">      55</span> <span class="tlaUNC">           0 :     if (user == null) throw StateError('Inicia sesión.');</span></span>
+<span id="L56"><span class="lineNum">      56</span> <span class="tlaUNC">           0 :     for (var attempt = 0; attempt &lt; 5; attempt++) {</span></span>
+<span id="L57"><span class="lineNum">      57</span> <span class="tlaUNC">           0 :       final code = _newCode();</span></span>
+<span id="L58"><span class="lineNum">      58</span> <span class="tlaUNC">           0 :       final doc = _groups.doc();</span></span>
+<span id="L59"><span class="lineNum">      59</span> <span class="tlaUNC">           0 :       final invite = _db.collection('groupInvites').doc(code);</span></span>
+<span id="L60"><span class="lineNum">      60</span> <span class="tlaUNC">           0 :       final created = await _db.runTransaction((tx) async {</span></span>
+<span id="L61"><span class="lineNum">      61</span> <span class="tlaUNC">           0 :         if ((await tx.get(invite)).exists) return false;</span></span>
+<span id="L62"><span class="lineNum">      62</span> <span class="tlaUNC">           0 :         tx.set(doc, {</span></span>
+<span id="L63"><span class="lineNum">      63</span> <span class="tlaUNC">           0 :           'trainerId': user.uid,</span></span>
+<span id="L64"><span class="lineNum">      64</span>              :           'trainerName': trainerName,</span>
+<span id="L65"><span class="lineNum">      65</span>              :           'code': code,</span>
+<span id="L66"><span class="lineNum">      66</span> <span class="tlaUNC">           0 :           'createdAt': FieldValue.serverTimestamp(),</span></span>
+<span id="L67"><span class="lineNum">      67</span>              :           'assignedWorkoutId': null,</span>
+<span id="L68"><span class="lineNum">      68</span>              :           'assignedWorkoutTitle': null,</span>
+<span id="L69"><span class="lineNum">      69</span>              :         });</span>
+<span id="L70"><span class="lineNum">      70</span> <span class="tlaUNC">           0 :         tx.set(invite, {</span></span>
+<span id="L71"><span class="lineNum">      71</span> <span class="tlaUNC">           0 :           'groupId': doc.id,</span></span>
+<span id="L72"><span class="lineNum">      72</span> <span class="tlaUNC">           0 :           'trainerId': user.uid,</span></span>
+<span id="L73"><span class="lineNum">      73</span> <span class="tlaUNC">           0 :           'createdAt': FieldValue.serverTimestamp(),</span></span>
+<span id="L74"><span class="lineNum">      74</span>              :         });</span>
+<span id="L75"><span class="lineNum">      75</span>              :         return true;</span>
+<span id="L76"><span class="lineNum">      76</span>              :       });</span>
+<span id="L77"><span class="lineNum">      77</span> <span class="tlaUNC">           0 :       if (created) return (doc.id, code);</span></span>
+<span id="L78"><span class="lineNum">      78</span>              :     }</span>
+<span id="L79"><span class="lineNum">      79</span> <span class="tlaUNC">           0 :     throw StateError('No se pudo generar un código. Inténtalo nuevamente.');</span></span>
+<span id="L80"><span class="lineNum">      80</span>              :   }</span>
+<span id="L81"><span class="lineNum">      81</span>              : </span>
+<span id="L82"><span class="lineNum">      82</span> <span class="tlaUNC">           0 :   static Future&lt;String?&gt; joinGroup(</span></span>
+<span id="L83"><span class="lineNum">      83</span>              :     String code,</span>
+<span id="L84"><span class="lineNum">      84</span>              :     String userId,</span>
+<span id="L85"><span class="lineNum">      85</span>              :     String userName,</span>
+<span id="L86"><span class="lineNum">      86</span>              :   ) async {</span>
+<span id="L87"><span class="lineNum">      87</span> <span class="tlaUNC">           0 :     if (FirebaseAuth.instance.currentUser?.uid != userId) {</span></span>
+<span id="L88"><span class="lineNum">      88</span> <span class="tlaUNC">           0 :       throw StateError('Sesión inválida.');</span></span>
+<span id="L89"><span class="lineNum">      89</span>              :     }</span>
+<span id="L90"><span class="lineNum">      90</span> <span class="tlaUNC">           0 :     final invite = await _db.collection('groupInvites').doc(code.trim()).get();</span></span>
+<span id="L91"><span class="lineNum">      91</span> <span class="tlaUNC">           0 :     if (!invite.exists) return null;</span></span>
+<span id="L92"><span class="lineNum">      92</span> <span class="tlaUNC">           0 :     final groupId = invite.data()!['groupId'] as String;</span></span>
+<span id="L93"><span class="lineNum">      93</span> <span class="tlaUNC">           0 :     final member = _groups.doc(groupId).collection('members').doc(userId);</span></span>
+<span id="L94"><span class="lineNum">      94</span>              :     try {</span>
+<span id="L95"><span class="lineNum">      95</span> <span class="tlaUNC">           0 :       await _db.runTransaction((tx) async {</span></span>
+<span id="L96"><span class="lineNum">      96</span> <span class="tlaUNC">           0 :         if (!(await tx.get(member)).exists) {</span></span>
+<span id="L97"><span class="lineNum">      97</span> <span class="tlaUNC">           0 :           tx.set(member, {</span></span>
+<span id="L98"><span class="lineNum">      98</span>              :             'name': userName,</span>
+<span id="L99"><span class="lineNum">      99</span> <span class="tlaUNC">           0 :             'joinedAt': FieldValue.serverTimestamp(),</span></span>
+<span id="L100"><span class="lineNum">     100</span> <span class="tlaUNC">           0 :             'inviteCode': code.trim(),</span></span>
+<span id="L101"><span class="lineNum">     101</span>              :             'userId': userId,</span>
+<span id="L102"><span class="lineNum">     102</span>              :           });</span>
+<span id="L103"><span class="lineNum">     103</span>              :         }</span>
+<span id="L104"><span class="lineNum">     104</span>              :       });</span>
+<span id="L105"><span class="lineNum">     105</span> <span class="tlaUNC">           0 :     } on FirebaseException catch (e) {</span></span>
+<span id="L106"><span class="lineNum">     106</span> <span class="tlaUNC">           0 :       if (e.code == 'permission-denied') return null;</span></span>
+<span id="L107"><span class="lineNum">     107</span>              :       rethrow;</span>
+<span id="L108"><span class="lineNum">     108</span>              :     }</span>
+<span id="L109"><span class="lineNum">     109</span>              :     return groupId;</span>
+<span id="L110"><span class="lineNum">     110</span>              :   }</span>
+<span id="L111"><span class="lineNum">     111</span>              : </span>
+<span id="L112"><span class="lineNum">     112</span>              :   /// Elimina a un miembro del grupo **y borra todos sus completions** en ese grupo.</span>
+<span id="L113"><span class="lineNum">     113</span>              :   /// Así el historial de adherencia queda limpio si el alumno vuelve a unirse.</span>
+<span id="L114"><span class="lineNum">     114</span> <span class="tlaUNC">           0 :   static Future&lt;void&gt; leaveGroup(String groupId, String uid) async {</span></span>
+<span id="L115"><span class="lineNum">     115</span>              :     // Eliminar el doc de miembro (siempre, operación crítica)</span>
+<span id="L116"><span class="lineNum">     116</span> <span class="tlaUNC">           0 :     await _groups.doc(groupId).collection('members').doc(uid).delete();</span></span>
+<span id="L117"><span class="lineNum">     117</span>              :     // Eliminar sus completions (best-effort: no bloquea si falla por permisos)</span>
+<span id="L118"><span class="lineNum">     118</span>              :     try {</span>
+<span id="L119"><span class="lineNum">     119</span> <span class="tlaUNC">           0 :       final compsSnap = await _groups</span></span>
+<span id="L120"><span class="lineNum">     120</span> <span class="tlaUNC">           0 :           .doc(groupId)</span></span>
+<span id="L121"><span class="lineNum">     121</span> <span class="tlaUNC">           0 :           .collection('completions')</span></span>
+<span id="L122"><span class="lineNum">     122</span> <span class="tlaUNC">           0 :           .where('userId', isEqualTo: uid)</span></span>
+<span id="L123"><span class="lineNum">     123</span> <span class="tlaUNC">           0 :           .get();</span></span>
+<span id="L124"><span class="lineNum">     124</span> <span class="tlaUNC">           0 :       if (compsSnap.docs.isNotEmpty) {</span></span>
+<span id="L125"><span class="lineNum">     125</span> <span class="tlaUNC">           0 :         final batch = _db.batch();</span></span>
+<span id="L126"><span class="lineNum">     126</span> <span class="tlaUNC">           0 :         for (final doc in compsSnap.docs) {</span></span>
+<span id="L127"><span class="lineNum">     127</span> <span class="tlaUNC">           0 :           batch.delete(doc.reference);</span></span>
+<span id="L128"><span class="lineNum">     128</span>              :         }</span>
+<span id="L129"><span class="lineNum">     129</span> <span class="tlaUNC">           0 :         await batch.commit();</span></span>
+<span id="L130"><span class="lineNum">     130</span>              :       }</span>
+<span id="L131"><span class="lineNum">     131</span>              :     } catch (_) {</span>
+<span id="L132"><span class="lineNum">     132</span>              :       // Si la regla aún no está desplegada en Firebase Console, se ignora.</span>
+<span id="L133"><span class="lineNum">     133</span>              :       // El miembro ya fue removido; los completions quedarán huérfanos sin impacto.</span>
+<span id="L134"><span class="lineNum">     134</span>              :     }</span>
+<span id="L135"><span class="lineNum">     135</span>              :   }</span>
+<span id="L136"><span class="lineNum">     136</span>              : </span>
+<span id="L137"><span class="lineNum">     137</span> <span class="tlaUNC">           0 :   static Future&lt;void&gt; assignWorkout(String groupId, Workout w) async {</span></span>
+<span id="L138"><span class="lineNum">     138</span> <span class="tlaUNC">           0 :     await _groups.doc(groupId).update({</span></span>
+<span id="L139"><span class="lineNum">     139</span> <span class="tlaUNC">           0 :       'assignedWorkoutId': w.id,</span></span>
+<span id="L140"><span class="lineNum">     140</span> <span class="tlaUNC">           0 :       'assignedWorkoutTitle': w.title,</span></span>
+<span id="L141"><span class="lineNum">     141</span> <span class="tlaUNC">           0 :       'assignedAt': FieldValue.serverTimestamp(),</span></span>
+<span id="L142"><span class="lineNum">     142</span>              :     });</span>
+<span id="L143"><span class="lineNum">     143</span>              :   }</span>
+<span id="L144"><span class="lineNum">     144</span>              : </span>
+<span id="L145"><span class="lineNum">     145</span>              :   /// Escucha en vivo el grupo (para que el alumno vea si le asignaron algo</span>
+<span id="L146"><span class="lineNum">     146</span>              :   /// nuevo sin tener que salir y volver a entrar).</span>
+<span id="L147"><span class="lineNum">     147</span> <span class="tlaUNC">           0 :   static Stream&lt;DocumentSnapshot&lt;Map&lt;String, dynamic&gt;&gt;&gt; watchGroup(</span></span>
+<span id="L148"><span class="lineNum">     148</span>              :     String groupId,</span>
+<span id="L149"><span class="lineNum">     149</span> <span class="tlaUNC">           0 :   ) =&gt; _groups.doc(groupId).snapshots();</span></span>
+<span id="L150"><span class="lineNum">     150</span>              : </span>
+<span id="L151"><span class="lineNum">     151</span> <span class="tlaUNC">           0 :   static Future&lt;Map&lt;String, dynamic&gt;?&gt; getGroup(String groupId) async {</span></span>
+<span id="L152"><span class="lineNum">     152</span> <span class="tlaUNC">           0 :     final doc = await _groups.doc(groupId).get();</span></span>
+<span id="L153"><span class="lineNum">     153</span> <span class="tlaUNC">           0 :     return doc.data();</span></span>
+<span id="L154"><span class="lineNum">     154</span>              :   }</span>
+<span id="L155"><span class="lineNum">     155</span>              : </span>
+<span id="L156"><span class="lineNum">     156</span>              :   /// Registra cumplimiento de un entrenamiento. Usa [sessionId] como ID del</span>
+<span id="L157"><span class="lineNum">     157</span>              :   /// documento: la operación es idempotente (reintentos seguros, sin duplicados).</span>
+<span id="L158"><span class="lineNum">     158</span> <span class="tlaUNC">           0 :   static Future&lt;void&gt; logCompletion(</span></span>
+<span id="L159"><span class="lineNum">     159</span>              :     String groupId,</span>
+<span id="L160"><span class="lineNum">     160</span>              :     String sessionId,</span>
+<span id="L161"><span class="lineNum">     161</span>              :     String userId,</span>
+<span id="L162"><span class="lineNum">     162</span>              :     String userName,</span>
+<span id="L163"><span class="lineNum">     163</span>              :     Workout w, {</span>
+<span id="L164"><span class="lineNum">     164</span>              :     String? assignmentId,</span>
+<span id="L165"><span class="lineNum">     165</span>              :     List&lt;Map&lt;String, dynamic&gt;&gt;? exercises,</span>
+<span id="L166"><span class="lineNum">     166</span>              :   }) async {</span>
+<span id="L167"><span class="lineNum">     167</span>              :     final docRef =</span>
+<span id="L168"><span class="lineNum">     168</span> <span class="tlaUNC">           0 :         _groups.doc(groupId).collection('completions').doc(sessionId);</span></span>
+<span id="L169"><span class="lineNum">     169</span>              :     try {</span>
+<span id="L170"><span class="lineNum">     170</span> <span class="tlaUNC">           0 :       await _db.runTransaction((tx) async {</span></span>
+<span id="L171"><span class="lineNum">     171</span> <span class="tlaUNC">           0 :         final snap = await tx.get(docRef);</span></span>
+<span id="L172"><span class="lineNum">     172</span> <span class="tlaUNC">           0 :         if (snap.exists) return; // idempotente</span></span>
+<span id="L173"><span class="lineNum">     173</span> <span class="tlaUNC">           0 :         tx.set(docRef, {</span></span>
+<span id="L174"><span class="lineNum">     174</span> <span class="tlaUNC">           0 :           'sessionId': sessionId,</span></span>
+<span id="L175"><span class="lineNum">     175</span> <span class="tlaUNC">           0 :           'userId': userId,</span></span>
+<span id="L176"><span class="lineNum">     176</span> <span class="tlaUNC">           0 :           'userName': userName,</span></span>
+<span id="L177"><span class="lineNum">     177</span> <span class="tlaUNC">           0 :           'workoutId': w.id,</span></span>
+<span id="L178"><span class="lineNum">     178</span> <span class="tlaUNC">           0 :           'workoutTitle': w.title,</span></span>
+<span id="L179"><span class="lineNum">     179</span> <span class="tlaUNC">           0 :           'completedAt': FieldValue.serverTimestamp(),</span></span>
+<span id="L180"><span class="lineNum">     180</span> <span class="tlaUNC">           0 :           'assignmentId': ?assignmentId,</span></span>
+<span id="L181"><span class="lineNum">     181</span> <span class="tlaUNC">           0 :           'exercises': ?exercises,</span></span>
+<span id="L182"><span class="lineNum">     182</span>              :         });</span>
+<span id="L183"><span class="lineNum">     183</span>              :       });</span>
+<span id="L184"><span class="lineNum">     184</span>              :     } catch (_) {</span>
+<span id="L185"><span class="lineNum">     185</span>              :       // Si la regla de Firestore en Firebase Console aún no permite 'exercises',</span>
+<span id="L186"><span class="lineNum">     186</span>              :       // reintentar guardando los campos estándar para asegurar que la finalización</span>
+<span id="L187"><span class="lineNum">     187</span>              :       // y la adherencia del alumno queden siempre registradas sin error.</span>
+<span id="L188"><span class="lineNum">     188</span> <span class="tlaUNC">           0 :       await _db.runTransaction((tx) async {</span></span>
+<span id="L189"><span class="lineNum">     189</span> <span class="tlaUNC">           0 :         final snap = await tx.get(docRef);</span></span>
+<span id="L190"><span class="lineNum">     190</span> <span class="tlaUNC">           0 :         if (snap.exists) return;</span></span>
+<span id="L191"><span class="lineNum">     191</span> <span class="tlaUNC">           0 :         tx.set(docRef, {</span></span>
+<span id="L192"><span class="lineNum">     192</span> <span class="tlaUNC">           0 :           'sessionId': sessionId,</span></span>
+<span id="L193"><span class="lineNum">     193</span> <span class="tlaUNC">           0 :           'userId': userId,</span></span>
+<span id="L194"><span class="lineNum">     194</span> <span class="tlaUNC">           0 :           'userName': userName,</span></span>
+<span id="L195"><span class="lineNum">     195</span> <span class="tlaUNC">           0 :           'workoutId': w.id,</span></span>
+<span id="L196"><span class="lineNum">     196</span> <span class="tlaUNC">           0 :           'workoutTitle': w.title,</span></span>
+<span id="L197"><span class="lineNum">     197</span> <span class="tlaUNC">           0 :           'completedAt': FieldValue.serverTimestamp(),</span></span>
+<span id="L198"><span class="lineNum">     198</span> <span class="tlaUNC">           0 :           'assignmentId': ?assignmentId,</span></span>
+<span id="L199"><span class="lineNum">     199</span>              :         });</span>
+<span id="L200"><span class="lineNum">     200</span>              :       });</span>
+<span id="L201"><span class="lineNum">     201</span>              :     }</span>
+<span id="L202"><span class="lineNum">     202</span>              :   }</span>
+<span id="L203"><span class="lineNum">     203</span>              : </span>
+<span id="L204"><span class="lineNum">     204</span>              :   /// Crea una asignación de rutina al grupo y devuelve el [Assignment] creado.</span>
+<span id="L205"><span class="lineNum">     205</span> <span class="tlaUNC">           0 :   static Future&lt;Assignment&gt; createAssignment(</span></span>
+<span id="L206"><span class="lineNum">     206</span>              :     String groupId,</span>
+<span id="L207"><span class="lineNum">     207</span>              :     Workout w, {</span>
+<span id="L208"><span class="lineNum">     208</span>              :     required int daysPerWeek,</span>
+<span id="L209"><span class="lineNum">     209</span>              :     required DateTime startAt,</span>
+<span id="L210"><span class="lineNum">     210</span>              :     DateTime? endAt,</span>
+<span id="L211"><span class="lineNum">     211</span>              :   }) async {</span>
+<span id="L212"><span class="lineNum">     212</span> <span class="tlaUNC">           0 :     final user = FirebaseAuth.instance.currentUser;</span></span>
+<span id="L213"><span class="lineNum">     213</span> <span class="tlaUNC">           0 :     if (user == null) throw StateError('Inicia sesión.');</span></span>
+<span id="L214"><span class="lineNum">     214</span> <span class="tlaUNC">           0 :     final now = DateTime.now();</span></span>
+<span id="L215"><span class="lineNum">     215</span> <span class="tlaUNC">           0 :     final todayStart = DateTime(now.year, now.month, now.day);</span></span>
+<span id="L216"><span class="lineNum">     216</span> <span class="tlaUNC">           0 :     final maxAllowedFuture = todayStart.add(const Duration(days: 7, hours: 23, minutes: 59, seconds: 59));</span></span>
+<span id="L217"><span class="lineNum">     217</span> <span class="tlaUNC">           0 :     if (startAt.isBefore(todayStart)) {</span></span>
+<span id="L218"><span class="lineNum">     218</span> <span class="tlaUNC">           0 :       throw ArgumentError('La fecha de inicio no puede ser en el pasado.');</span></span>
+<span id="L219"><span class="lineNum">     219</span>              :     }</span>
+<span id="L220"><span class="lineNum">     220</span> <span class="tlaUNC">           0 :     if (startAt.isAfter(maxAllowedFuture)) {</span></span>
+<span id="L221"><span class="lineNum">     221</span> <span class="tlaUNC">           0 :       throw ArgumentError('Las rutinas adelantadas solo se pueden agregar hasta 7 días desde hoy.');</span></span>
+<span id="L222"><span class="lineNum">     222</span>              :     }</span>
+<span id="L223"><span class="lineNum">     223</span> <span class="tlaUNC">           0 :     if (endAt != null &amp;&amp; !endAt.isAfter(startAt)) {</span></span>
+<span id="L224"><span class="lineNum">     224</span> <span class="tlaUNC">           0 :       throw ArgumentError('La fecha de término debe ser posterior a la fecha de inicio.');</span></span>
+<span id="L225"><span class="lineNum">     225</span>              :     }</span>
+<span id="L226"><span class="lineNum">     226</span> <span class="tlaUNC">           0 :     final exercisesSnapshot = Assignment.exerciseSnapshotFrom(w.exercises);</span></span>
+<span id="L227"><span class="lineNum">     227</span>              :     // R3: crear asignaciones via callable para validar TODOS los ejercicios</span>
+<span id="L228"><span class="lineNum">     228</span>              :     // antes de persistir. Firestore Rules bloquean creates directos del cliente.</span>
+<span id="L229"><span class="lineNum">     229</span> <span class="tlaUNC">           0 :     final callable = FirebaseFunctions.instanceFor(region: 'us-central1')</span></span>
+<span id="L230"><span class="lineNum">     230</span> <span class="tlaUNC">           0 :         .httpsCallable('createAssignment');</span></span>
+<span id="L231"><span class="lineNum">     231</span> <span class="tlaUNC">           0 :     final result = await callable.call&lt;Map&lt;String, dynamic&gt;&gt;({</span></span>
+<span id="L232"><span class="lineNum">     232</span> <span class="tlaUNC">           0 :       'groupId': groupId,</span></span>
+<span id="L233"><span class="lineNum">     233</span> <span class="tlaUNC">           0 :       'workoutId': w.id,</span></span>
+<span id="L234"><span class="lineNum">     234</span> <span class="tlaUNC">           0 :       'workoutTitle': w.title,</span></span>
+<span id="L235"><span class="lineNum">     235</span> <span class="tlaUNC">           0 :       'exercisesSnapshot': exercisesSnapshot,</span></span>
+<span id="L236"><span class="lineNum">     236</span> <span class="tlaUNC">           0 :       'startAt': startAt.millisecondsSinceEpoch,</span></span>
+<span id="L237"><span class="lineNum">     237</span> <span class="tlaUNC">           0 :       if (endAt != null) 'endAt': endAt.millisecondsSinceEpoch,</span></span>
+<span id="L238"><span class="lineNum">     238</span> <span class="tlaUNC">           0 :       'daysPerWeek': daysPerWeek,</span></span>
+<span id="L239"><span class="lineNum">     239</span> <span class="tlaUNC">           0 :       'timezone': 'America/Santiago',</span></span>
+<span id="L240"><span class="lineNum">     240</span>              :     });</span>
+<span id="L241"><span class="lineNum">     241</span> <span class="tlaUNC">           0 :     final assignmentId = (result.data['assignmentId'] as String?) ?? '';</span></span>
+<span id="L242"><span class="lineNum">     242</span> <span class="tlaUNC">           0 :     return Assignment(</span></span>
+<span id="L243"><span class="lineNum">     243</span>              :       id: assignmentId,</span>
+<span id="L244"><span class="lineNum">     244</span>              :       groupId: groupId,</span>
+<span id="L245"><span class="lineNum">     245</span> <span class="tlaUNC">           0 :       trainerId: user.uid,</span></span>
+<span id="L246"><span class="lineNum">     246</span> <span class="tlaUNC">           0 :       workoutId: w.id,</span></span>
+<span id="L247"><span class="lineNum">     247</span> <span class="tlaUNC">           0 :       workoutTitle: w.title,</span></span>
+<span id="L248"><span class="lineNum">     248</span>              :       exercisesSnapshot: exercisesSnapshot,</span>
+<span id="L249"><span class="lineNum">     249</span>              :       startAt: startAt,</span>
+<span id="L250"><span class="lineNum">     250</span>              :       endAt: endAt,</span>
+<span id="L251"><span class="lineNum">     251</span>              :       daysPerWeek: daysPerWeek,</span>
+<span id="L252"><span class="lineNum">     252</span>              :       timezone: 'America/Santiago',</span>
+<span id="L253"><span class="lineNum">     253</span>              :       status: 'active',</span>
+<span id="L254"><span class="lineNum">     254</span>              :       createdAt: now,</span>
+<span id="L255"><span class="lineNum">     255</span>              :     );</span>
+<span id="L256"><span class="lineNum">     256</span>              :   }</span>
+<span id="L257"><span class="lineNum">     257</span>              : </span>
+<span id="L258"><span class="lineNum">     258</span>              :   /// Convierte un valor de Firestore (Timestamp o String ISO) a DateTime.</span>
+<span id="L259"><span class="lineNum">     259</span> <span class="tlaUNC">           0 :   static DateTime _dateFromFirestore(dynamic v) {</span></span>
+<span id="L260"><span class="lineNum">     260</span> <span class="tlaUNC">           0 :     if (v is Timestamp) return v.toDate();</span></span>
+<span id="L261"><span class="lineNum">     261</span> <span class="tlaUNC">           0 :     return DateTime.parse(v as String);</span></span>
+<span id="L262"><span class="lineNum">     262</span>              :   }</span>
+<span id="L263"><span class="lineNum">     263</span>              : </span>
+<span id="L264"><span class="lineNum">     264</span>              :   /// Normaliza los campos de fecha en datos leídos de Firestore antes de</span>
+<span id="L265"><span class="lineNum">     265</span>              :   /// pasarlos a Assignment.fromMap (que espera strings ISO).</span>
+<span id="L266"><span class="lineNum">     266</span> <span class="tlaUNC">           0 :   static Map&lt;String, dynamic&gt; _normalizeAssignmentData(Map&lt;String, dynamic&gt; data) {</span></span>
+<span id="L267"><span class="lineNum">     267</span> <span class="tlaUNC">           0 :     return {</span></span>
+<span id="L268"><span class="lineNum">     268</span>              :       ...data,</span>
+<span id="L269"><span class="lineNum">     269</span> <span class="tlaUNC">           0 :       if (data['startAt'] != null)</span></span>
+<span id="L270"><span class="lineNum">     270</span> <span class="tlaUNC">           0 :         'startAt': _dateFromFirestore(data['startAt']).toIso8601String(),</span></span>
+<span id="L271"><span class="lineNum">     271</span> <span class="tlaUNC">           0 :       if (data['endAt'] != null)</span></span>
+<span id="L272"><span class="lineNum">     272</span> <span class="tlaUNC">           0 :         'endAt': _dateFromFirestore(data['endAt']).toIso8601String(),</span></span>
+<span id="L273"><span class="lineNum">     273</span> <span class="tlaUNC">           0 :       if (data['createdAt'] != null)</span></span>
+<span id="L274"><span class="lineNum">     274</span> <span class="tlaUNC">           0 :         'createdAt': _dateFromFirestore(data['createdAt']).toIso8601String(),</span></span>
+<span id="L275"><span class="lineNum">     275</span>              :     };</span>
+<span id="L276"><span class="lineNum">     276</span>              :   }</span>
+<span id="L277"><span class="lineNum">     277</span>              : </span>
+<span id="L278"><span class="lineNum">     278</span>              :   /// Trae la lista de todas las asignaciones activas dentro de la ventana:</span>
+<span id="L279"><span class="lineNum">     279</span>              :   /// - Retrasadas acumulables: hasta 3 días hacia el pasado.</span>
+<span id="L280"><span class="lineNum">     280</span>              :   /// - Adelantadas: hasta 7 días hacia el futuro.</span>
+<span id="L281"><span class="lineNum">     281</span>              :   /// Aquellas con más de 3 días de retraso se purgan automáticamente en Firestore.</span>
+<span id="L282"><span class="lineNum">     282</span>              :   /// NOTA: Se ordena en cliente para evitar requerir índice compuesto en Firestore.</span>
+<span id="L283"><span class="lineNum">     283</span> <span class="tlaUNC">           0 :   static Future&lt;List&lt;Assignment&gt;&gt; getGroupAssignments(String groupId) async {</span></span>
+<span id="L284"><span class="lineNum">     284</span> <span class="tlaUNC">           0 :     final snap = await _groups</span></span>
+<span id="L285"><span class="lineNum">     285</span> <span class="tlaUNC">           0 :         .doc(groupId)</span></span>
+<span id="L286"><span class="lineNum">     286</span> <span class="tlaUNC">           0 :         .collection('assignments')</span></span>
+<span id="L287"><span class="lineNum">     287</span> <span class="tlaUNC">           0 :         .where('status', isEqualTo: 'active')</span></span>
+<span id="L288"><span class="lineNum">     288</span> <span class="tlaUNC">           0 :         .get();</span></span>
+<span id="L289"><span class="lineNum">     289</span>              : </span>
+<span id="L290"><span class="lineNum">     290</span> <span class="tlaUNC">           0 :     final now = DateTime.now();</span></span>
+<span id="L291"><span class="lineNum">     291</span> <span class="tlaUNC">           0 :     final validList = &lt;Assignment&gt;[];</span></span>
+<span id="L292"><span class="lineNum">     292</span> <span class="tlaUNC">           0 :     final toPurge = &lt;DocumentReference&gt;[];</span></span>
+<span id="L293"><span class="lineNum">     293</span>              : </span>
+<span id="L294"><span class="lineNum">     294</span> <span class="tlaUNC">           0 :     for (final doc in snap.docs) {</span></span>
+<span id="L295"><span class="lineNum">     295</span> <span class="tlaUNC">           0 :       final a = Assignment.fromMap(_normalizeAssignmentData({'id': doc.id, ...doc.data()}));</span></span>
+<span id="L296"><span class="lineNum">     296</span> <span class="tlaUNC">           0 :       if (a.isPurgeable(now)) {</span></span>
+<span id="L297"><span class="lineNum">     297</span> <span class="tlaUNC">           0 :         toPurge.add(doc.reference);</span></span>
+<span id="L298"><span class="lineNum">     298</span> <span class="tlaUNC">           0 :       } else if (a.isWithinWindow(now)) {</span></span>
+<span id="L299"><span class="lineNum">     299</span> <span class="tlaUNC">           0 :         validList.add(a);</span></span>
+<span id="L300"><span class="lineNum">     300</span>              :       }</span>
+<span id="L301"><span class="lineNum">     301</span>              :     }</span>
+<span id="L302"><span class="lineNum">     302</span>              : </span>
+<span id="L303"><span class="lineNum">     303</span> <span class="tlaUNC">           0 :     if (toPurge.isNotEmpty) {</span></span>
+<span id="L304"><span class="lineNum">     304</span> <span class="tlaUNC">           0 :       _purgeOldAssignments(toPurge);</span></span>
+<span id="L305"><span class="lineNum">     305</span>              :     }</span>
+<span id="L306"><span class="lineNum">     306</span>              : </span>
+<span id="L307"><span class="lineNum">     307</span>              :     // Ordenar en cliente por startAt ascendente</span>
+<span id="L308"><span class="lineNum">     308</span> <span class="tlaUNC">           0 :     validList.sort((a, b) =&gt; a.startAt.compareTo(b.startAt));</span></span>
+<span id="L309"><span class="lineNum">     309</span>              :     return validList;</span>
+<span id="L310"><span class="lineNum">     310</span>              :   }</span>
+<span id="L311"><span class="lineNum">     311</span>              : </span>
+<span id="L312"><span class="lineNum">     312</span>              :   /// Escucha en tiempo real la lista de asignaciones activas y acumuladas dentro de la ventana permitida.</span>
+<span id="L313"><span class="lineNum">     313</span>              :   /// NOTA: Se ordena en cliente para evitar requerir índice compuesto en Firestore.</span>
+<span id="L314"><span class="lineNum">     314</span> <span class="tlaUNC">           0 :   static Stream&lt;List&lt;Assignment&gt;&gt; watchGroupAssignments(String groupId) {</span></span>
+<span id="L315"><span class="lineNum">     315</span> <span class="tlaUNC">           0 :     return _groups</span></span>
+<span id="L316"><span class="lineNum">     316</span> <span class="tlaUNC">           0 :         .doc(groupId)</span></span>
+<span id="L317"><span class="lineNum">     317</span> <span class="tlaUNC">           0 :         .collection('assignments')</span></span>
+<span id="L318"><span class="lineNum">     318</span> <span class="tlaUNC">           0 :         .where('status', isEqualTo: 'active')</span></span>
+<span id="L319"><span class="lineNum">     319</span> <span class="tlaUNC">           0 :         .snapshots()</span></span>
+<span id="L320"><span class="lineNum">     320</span> <span class="tlaUNC">           0 :         .map((snap) {</span></span>
+<span id="L321"><span class="lineNum">     321</span> <span class="tlaUNC">           0 :       final now = DateTime.now();</span></span>
+<span id="L322"><span class="lineNum">     322</span> <span class="tlaUNC">           0 :       final validList = &lt;Assignment&gt;[];</span></span>
+<span id="L323"><span class="lineNum">     323</span> <span class="tlaUNC">           0 :       final toPurge = &lt;DocumentReference&gt;[];</span></span>
+<span id="L324"><span class="lineNum">     324</span>              : </span>
+<span id="L325"><span class="lineNum">     325</span> <span class="tlaUNC">           0 :       for (final doc in snap.docs) {</span></span>
+<span id="L326"><span class="lineNum">     326</span> <span class="tlaUNC">           0 :         final a = Assignment.fromMap(_normalizeAssignmentData({'id': doc.id, ...doc.data()}));</span></span>
+<span id="L327"><span class="lineNum">     327</span> <span class="tlaUNC">           0 :         if (a.isPurgeable(now)) {</span></span>
+<span id="L328"><span class="lineNum">     328</span> <span class="tlaUNC">           0 :           toPurge.add(doc.reference);</span></span>
+<span id="L329"><span class="lineNum">     329</span> <span class="tlaUNC">           0 :         } else if (a.isWithinWindow(now)) {</span></span>
+<span id="L330"><span class="lineNum">     330</span> <span class="tlaUNC">           0 :           validList.add(a);</span></span>
+<span id="L331"><span class="lineNum">     331</span>              :         }</span>
+<span id="L332"><span class="lineNum">     332</span>              :       }</span>
+<span id="L333"><span class="lineNum">     333</span>              : </span>
+<span id="L334"><span class="lineNum">     334</span> <span class="tlaUNC">           0 :       if (toPurge.isNotEmpty) {</span></span>
+<span id="L335"><span class="lineNum">     335</span> <span class="tlaUNC">           0 :         _purgeOldAssignments(toPurge);</span></span>
+<span id="L336"><span class="lineNum">     336</span>              :       }</span>
+<span id="L337"><span class="lineNum">     337</span>              : </span>
+<span id="L338"><span class="lineNum">     338</span>              :       // Ordenar en cliente por startAt ascendente</span>
+<span id="L339"><span class="lineNum">     339</span> <span class="tlaUNC">           0 :       validList.sort((a, b) =&gt; a.startAt.compareTo(b.startAt));</span></span>
+<span id="L340"><span class="lineNum">     340</span>              :       return validList;</span>
+<span id="L341"><span class="lineNum">     341</span>              :     });</span>
+<span id="L342"><span class="lineNum">     342</span>              :   }</span>
+<span id="L343"><span class="lineNum">     343</span>              : </span>
+<span id="L344"><span class="lineNum">     344</span> <span class="tlaUNC">           0 :   static void _purgeOldAssignments(List&lt;DocumentReference&gt; refs) async {</span></span>
+<span id="L345"><span class="lineNum">     345</span>              :     try {</span>
+<span id="L346"><span class="lineNum">     346</span> <span class="tlaUNC">           0 :       final batch = _db.batch();</span></span>
+<span id="L347"><span class="lineNum">     347</span> <span class="tlaUNC">           0 :       for (final ref in refs) {</span></span>
+<span id="L348"><span class="lineNum">     348</span> <span class="tlaUNC">           0 :         batch.delete(ref);</span></span>
+<span id="L349"><span class="lineNum">     349</span>              :       }</span>
+<span id="L350"><span class="lineNum">     350</span> <span class="tlaUNC">           0 :       await batch.commit();</span></span>
+<span id="L351"><span class="lineNum">     351</span>              :     } catch (_) {</span>
+<span id="L352"><span class="lineNum">     352</span>              :       try {</span>
+<span id="L353"><span class="lineNum">     353</span> <span class="tlaUNC">           0 :         final batch = _db.batch();</span></span>
+<span id="L354"><span class="lineNum">     354</span> <span class="tlaUNC">           0 :         for (final ref in refs) {</span></span>
+<span id="L355"><span class="lineNum">     355</span> <span class="tlaUNC">           0 :           batch.update(ref, {'status': 'inactive'});</span></span>
+<span id="L356"><span class="lineNum">     356</span>              :         }</span>
+<span id="L357"><span class="lineNum">     357</span> <span class="tlaUNC">           0 :         await batch.commit();</span></span>
+<span id="L358"><span class="lineNum">     358</span>              :       } catch (_) {}</span>
+<span id="L359"><span class="lineNum">     359</span>              :     }</span>
+<span id="L360"><span class="lineNum">     360</span>              :   }</span>
+<span id="L361"><span class="lineNum">     361</span>              : </span>
+<span id="L362"><span class="lineNum">     362</span>              :   /// Elimina o inactiva una asignación específica del grupo.</span>
+<span id="L363"><span class="lineNum">     363</span> <span class="tlaUNC">           0 :   static Future&lt;void&gt; deleteAssignment(String groupId, String assignmentId) async {</span></span>
+<span id="L364"><span class="lineNum">     364</span> <span class="tlaUNC">           0 :     final ref = _groups.doc(groupId).collection('assignments').doc(assignmentId);</span></span>
+<span id="L365"><span class="lineNum">     365</span>              :     try {</span>
+<span id="L366"><span class="lineNum">     366</span> <span class="tlaUNC">           0 :       await ref.delete();</span></span>
+<span id="L367"><span class="lineNum">     367</span>              :     } catch (_) {</span>
+<span id="L368"><span class="lineNum">     368</span> <span class="tlaUNC">           0 :       await ref.update({'status': 'inactive'});</span></span>
+<span id="L369"><span class="lineNum">     369</span>              :     }</span>
+<span id="L370"><span class="lineNum">     370</span>              :   }</span>
+<span id="L371"><span class="lineNum">     371</span>              : </span>
+<span id="L372"><span class="lineNum">     372</span>              :   /// Devuelve la primera asignación activa y actualmente vigente del grupo, o null si no hay.</span>
+<span id="L373"><span class="lineNum">     373</span> <span class="tlaUNC">           0 :   static Future&lt;Assignment?&gt; getActiveAssignment(String groupId) async {</span></span>
+<span id="L374"><span class="lineNum">     374</span> <span class="tlaUNC">           0 :     final list = await getGroupAssignments(groupId);</span></span>
+<span id="L375"><span class="lineNum">     375</span> <span class="tlaUNC">           0 :     final now = DateTime.now();</span></span>
+<span id="L376"><span class="lineNum">     376</span> <span class="tlaUNC">           0 :     return list.where((a) =&gt; a.isEffective(now)).firstOrNull ?? list.firstOrNull;</span></span>
+<span id="L377"><span class="lineNum">     377</span>              :   }</span>
+<span id="L378"><span class="lineNum">     378</span>              : </span>
+<span id="L379"><span class="lineNum">     379</span>              :   /// Devuelve la última asignación activa creada (para compatibilidad).</span>
+<span id="L380"><span class="lineNum">     380</span> <span class="tlaUNC">           0 :   static Future&lt;Assignment?&gt; getLatestAssignment(String groupId) async {</span></span>
+<span id="L381"><span class="lineNum">     381</span> <span class="tlaUNC">           0 :     final list = await getGroupAssignments(groupId);</span></span>
+<span id="L382"><span class="lineNum">     382</span> <span class="tlaUNC">           0 :     return list.lastOrNull;</span></span>
+<span id="L383"><span class="lineNum">     383</span>              :   }</span>
+<span id="L384"><span class="lineNum">     384</span>              : </span>
+<span id="L385"><span class="lineNum">     385</span>              :   /// Escucha en tiempo real la asignación activa y vigente del grupo (para compatibilidad).</span>
+<span id="L386"><span class="lineNum">     386</span> <span class="tlaUNC">           0 :   static Stream&lt;Assignment?&gt; watchActiveAssignment(String groupId) {</span></span>
+<span id="L387"><span class="lineNum">     387</span> <span class="tlaUNC">           0 :     return watchGroupAssignments(groupId).map((list) {</span></span>
+<span id="L388"><span class="lineNum">     388</span> <span class="tlaUNC">           0 :       final now = DateTime.now();</span></span>
+<span id="L389"><span class="lineNum">     389</span> <span class="tlaUNC">           0 :       return list.where((a) =&gt; a.isEffective(now)).firstOrNull ?? list.firstOrNull;</span></span>
+<span id="L390"><span class="lineNum">     390</span>              :     });</span>
+<span id="L391"><span class="lineNum">     391</span>              :   }</span>
+<span id="L392"><span class="lineNum">     392</span>              : </span>
+<span id="L393"><span class="lineNum">     393</span>              :   /// Elimina a un miembro del grupo.</span>
+<span id="L394"><span class="lineNum">     394</span> <span class="tlaUNC">           0 :   static Future&lt;void&gt; removeMember(String groupId, String uid) =&gt;</span></span>
+<span id="L395"><span class="lineNum">     395</span> <span class="tlaUNC">           0 :       leaveGroup(groupId, uid);</span></span>
+<span id="L396"><span class="lineNum">     396</span>              : </span>
+<span id="L397"><span class="lineNum">     397</span>              :   /// Genera un nuevo código de invitación para el grupo.</span>
+<span id="L398"><span class="lineNum">     398</span>              :   /// Los miembros actuales permanecen (la membresía es por UID, no por código).</span>
+<span id="L399"><span class="lineNum">     399</span>              :   /// El código anterior sigue en groupInvites pero el grupo ya apunta al nuevo,</span>
+<span id="L400"><span class="lineNum">     400</span>              :   /// por lo que nadie puede re-unirse con el código viejo.</span>
+<span id="L401"><span class="lineNum">     401</span> <span class="tlaUNC">           0 :   static Future&lt;String&gt; rotateCode(String groupId) async {</span></span>
+<span id="L402"><span class="lineNum">     402</span> <span class="tlaUNC">           0 :     final user = FirebaseAuth.instance.currentUser;</span></span>
+<span id="L403"><span class="lineNum">     403</span> <span class="tlaUNC">           0 :     if (user == null) throw StateError('Inicia sesión.');</span></span>
+<span id="L404"><span class="lineNum">     404</span> <span class="tlaUNC">           0 :     for (var attempt = 0; attempt &lt; 5; attempt++) {</span></span>
+<span id="L405"><span class="lineNum">     405</span> <span class="tlaUNC">           0 :       final newCode = _newCode();</span></span>
+<span id="L406"><span class="lineNum">     406</span> <span class="tlaUNC">           0 :       final newInviteRef = _db.collection('groupInvites').doc(newCode);</span></span>
+<span id="L407"><span class="lineNum">     407</span> <span class="tlaUNC">           0 :       final groupRef = _groups.doc(groupId);</span></span>
+<span id="L408"><span class="lineNum">     408</span> <span class="tlaUNC">           0 :       final done = await _db.runTransaction((tx) async {</span></span>
+<span id="L409"><span class="lineNum">     409</span> <span class="tlaUNC">           0 :         if ((await tx.get(newInviteRef)).exists) return false;</span></span>
+<span id="L410"><span class="lineNum">     410</span> <span class="tlaUNC">           0 :         tx.update(groupRef, {'code': newCode});</span></span>
+<span id="L411"><span class="lineNum">     411</span> <span class="tlaUNC">           0 :         tx.set(newInviteRef, {</span></span>
+<span id="L412"><span class="lineNum">     412</span>              :           'groupId': groupId,</span>
+<span id="L413"><span class="lineNum">     413</span> <span class="tlaUNC">           0 :           'trainerId': user.uid,</span></span>
+<span id="L414"><span class="lineNum">     414</span> <span class="tlaUNC">           0 :           'createdAt': FieldValue.serverTimestamp(),</span></span>
+<span id="L415"><span class="lineNum">     415</span>              :         });</span>
+<span id="L416"><span class="lineNum">     416</span>              :         return true;</span>
+<span id="L417"><span class="lineNum">     417</span>              :       });</span>
+<span id="L418"><span class="lineNum">     418</span>              :       if (done) return newCode;</span>
+<span id="L419"><span class="lineNum">     419</span>              :     }</span>
+<span id="L420"><span class="lineNum">     420</span> <span class="tlaUNC">           0 :     throw StateError('No se pudo generar un código. Inténtalo nuevamente.');</span></span>
+<span id="L421"><span class="lineNum">     421</span>              :   }</span>
+<span id="L422"><span class="lineNum">     422</span>              : </span>
+<span id="L423"><span class="lineNum">     423</span>              :   /// Trae los miembros del grupo con su adherencia (entrenamientos en los</span>
+<span id="L424"><span class="lineNum">     424</span>              :   /// últimos 7 días y fecha del último).</span>
+<span id="L425"><span class="lineNum">     425</span> <span class="tlaUNC">           0 :   static Future&lt;List&lt;GroupMember&gt;&gt; membersWithAdherence(String groupId) async {</span></span>
+<span id="L426"><span class="lineNum">     426</span> <span class="tlaUNC">           0 :     final membersSnap = await _groups.doc(groupId).collection('members').get();</span></span>
+<span id="L427"><span class="lineNum">     427</span> <span class="tlaUNC">           0 :     final members = &lt;String, GroupMember&gt;{};</span></span>
+<span id="L428"><span class="lineNum">     428</span> <span class="tlaUNC">           0 :     for (final d in membersSnap.docs) {</span></span>
+<span id="L429"><span class="lineNum">     429</span> <span class="tlaUNC">           0 :       final data = d.data();</span></span>
+<span id="L430"><span class="lineNum">     430</span>              :       final joined =</span>
+<span id="L431"><span class="lineNum">     431</span> <span class="tlaUNC">           0 :           (data['joinedAt'] as Timestamp?)?.toDate() ?? DateTime.now();</span></span>
+<span id="L432"><span class="lineNum">     432</span> <span class="tlaUNC">           0 :       members[d.id] = GroupMember(</span></span>
+<span id="L433"><span class="lineNum">     433</span> <span class="tlaUNC">           0 :         userId: d.id,</span></span>
+<span id="L434"><span class="lineNum">     434</span> <span class="tlaUNC">           0 :         name: data['name'] ?? '—',</span></span>
+<span id="L435"><span class="lineNum">     435</span>              :         joinedAt: joined,</span>
+<span id="L436"><span class="lineNum">     436</span>              :       );</span>
+<span id="L437"><span class="lineNum">     437</span>              :     }</span>
+<span id="L438"><span class="lineNum">     438</span> <span class="tlaUNC">           0 :     if (members.isEmpty) return [];</span></span>
+<span id="L439"><span class="lineNum">     439</span>              : </span>
+<span id="L440"><span class="lineNum">     440</span> <span class="tlaUNC">           0 :     final weekAgo = DateTime.now().subtract(const Duration(days: 7));</span></span>
+<span id="L441"><span class="lineNum">     441</span> <span class="tlaUNC">           0 :     final compSnap = await _groups</span></span>
+<span id="L442"><span class="lineNum">     442</span> <span class="tlaUNC">           0 :         .doc(groupId)</span></span>
+<span id="L443"><span class="lineNum">     443</span> <span class="tlaUNC">           0 :         .collection('completions')</span></span>
+<span id="L444"><span class="lineNum">     444</span> <span class="tlaUNC">           0 :         .where('completedAt', isGreaterThan: Timestamp.fromDate(weekAgo))</span></span>
+<span id="L445"><span class="lineNum">     445</span> <span class="tlaUNC">           0 :         .get();</span></span>
+<span id="L446"><span class="lineNum">     446</span> <span class="tlaUNC">           0 :     for (final d in compSnap.docs) {</span></span>
+<span id="L447"><span class="lineNum">     447</span> <span class="tlaUNC">           0 :       final data = d.data();</span></span>
+<span id="L448"><span class="lineNum">     448</span> <span class="tlaUNC">           0 :       final m = members[data['userId']];</span></span>
+<span id="L449"><span class="lineNum">     449</span>              :       if (m == null) continue;</span>
+<span id="L450"><span class="lineNum">     450</span> <span class="tlaUNC">           0 :       final at = (data['completedAt'] as Timestamp?)?.toDate();</span></span>
+<span id="L451"><span class="lineNum">     451</span> <span class="tlaUNC">           0 :       if (at != null) m.recordCompletion(at);</span></span>
+<span id="L452"><span class="lineNum">     452</span>              :     }</span>
+<span id="L453"><span class="lineNum">     453</span> <span class="tlaUNC">           0 :     final list = members.values.toList();</span></span>
+<span id="L454"><span class="lineNum">     454</span> <span class="tlaUNC">           0 :     list.sort((a, b) =&gt; a.name.compareTo(b.name));</span></span>
+<span id="L455"><span class="lineNum">     455</span>              :     return list;</span>
+<span id="L456"><span class="lineNum">     456</span>              :   }</span>
+<span id="L457"><span class="lineNum">     457</span>              : </span>
+<span id="L458"><span class="lineNum">     458</span>              :   /// Trae el historial de entrenamientos completados por un alumno específico</span>
+<span id="L459"><span class="lineNum">     459</span>              :   /// en el grupo, incluyendo los ejercicios y series registradas.</span>
+<span id="L460"><span class="lineNum">     460</span>              :   ///</span>
+<span id="L461"><span class="lineNum">     461</span>              :   /// Lanza [FirebaseException] con code 'permission-denied' si el entrenador</span>
+<span id="L462"><span class="lineNum">     462</span>              :   /// no tiene acceso al grupo, o rethrow de otros errores de Firestore.</span>
+<span id="L463"><span class="lineNum">     463</span> <span class="tlaUNC">           0 :   static Future&lt;List&lt;Map&lt;String, dynamic&gt;&gt;&gt; getMemberCompletions(</span></span>
+<span id="L464"><span class="lineNum">     464</span>              :     String groupId,</span>
+<span id="L465"><span class="lineNum">     465</span>              :     String memberUid,</span>
+<span id="L466"><span class="lineNum">     466</span>              :   ) async {</span>
+<span id="L467"><span class="lineNum">     467</span>              :     final QuerySnapshot&lt;Map&lt;String, dynamic&gt;&gt; snap;</span>
+<span id="L468"><span class="lineNum">     468</span>              :     try {</span>
+<span id="L469"><span class="lineNum">     469</span> <span class="tlaUNC">           0 :       snap = await _groups</span></span>
+<span id="L470"><span class="lineNum">     470</span> <span class="tlaUNC">           0 :           .doc(groupId)</span></span>
+<span id="L471"><span class="lineNum">     471</span> <span class="tlaUNC">           0 :           .collection('completions')</span></span>
+<span id="L472"><span class="lineNum">     472</span> <span class="tlaUNC">           0 :           .where('userId', isEqualTo: memberUid)</span></span>
+<span id="L473"><span class="lineNum">     473</span> <span class="tlaUNC">           0 :           .get();</span></span>
+<span id="L474"><span class="lineNum">     474</span> <span class="tlaUNC">           0 :     } on FirebaseException catch (e) {</span></span>
+<span id="L475"><span class="lineNum">     475</span> <span class="tlaUNC">           0 :       debugPrint('[TrainerService] getMemberCompletions: ${e.code} — ${e.message}');</span></span>
+<span id="L476"><span class="lineNum">     476</span>              :       rethrow;</span>
+<span id="L477"><span class="lineNum">     477</span>              :     }</span>
+<span id="L478"><span class="lineNum">     478</span> <span class="tlaUNC">           0 :     final list = &lt;Map&lt;String, dynamic&gt;&gt;[];</span></span>
+<span id="L479"><span class="lineNum">     479</span> <span class="tlaUNC">           0 :     for (final doc in snap.docs) {</span></span>
+<span id="L480"><span class="lineNum">     480</span> <span class="tlaUNC">           0 :       final data = {'id': doc.id, ...doc.data()};</span></span>
+<span id="L481"><span class="lineNum">     481</span>              :       // Si la completion no guardó los ejercicios (sesiones anteriores a rc9),</span>
+<span id="L482"><span class="lineNum">     482</span>              :       // intenta recuperarlos desde la sesión del usuario (permitido cuando el</span>
+<span id="L483"><span class="lineNum">     483</span>              :       // documento de workout_session incluye groupId en las reglas de Firestore).</span>
+<span id="L484"><span class="lineNum">     484</span> <span class="tlaUNC">           0 :       if (data['exercises'] == null) {</span></span>
+<span id="L485"><span class="lineNum">     485</span>              :         try {</span>
+<span id="L486"><span class="lineNum">     486</span> <span class="tlaUNC">           0 :           final sessionDoc = await _db</span></span>
+<span id="L487"><span class="lineNum">     487</span> <span class="tlaUNC">           0 :               .collection('users')</span></span>
+<span id="L488"><span class="lineNum">     488</span> <span class="tlaUNC">           0 :               .doc(memberUid)</span></span>
+<span id="L489"><span class="lineNum">     489</span> <span class="tlaUNC">           0 :               .collection('workout_sessions')</span></span>
+<span id="L490"><span class="lineNum">     490</span> <span class="tlaUNC">           0 :               .doc(doc.id)</span></span>
+<span id="L491"><span class="lineNum">     491</span> <span class="tlaUNC">           0 :               .get();</span></span>
+<span id="L492"><span class="lineNum">     492</span> <span class="tlaUNC">           0 :           if (sessionDoc.exists &amp;&amp; sessionDoc.data()?['exercises'] != null) {</span></span>
+<span id="L493"><span class="lineNum">     493</span> <span class="tlaUNC">           0 :             data['exercises'] = sessionDoc.data()!['exercises'];</span></span>
+<span id="L494"><span class="lineNum">     494</span>              :           }</span>
+<span id="L495"><span class="lineNum">     495</span>              :         } catch (_) {}</span>
+<span id="L496"><span class="lineNum">     496</span>              :       }</span>
+<span id="L497"><span class="lineNum">     497</span> <span class="tlaUNC">           0 :       list.add(data);</span></span>
+<span id="L498"><span class="lineNum">     498</span>              :     }</span>
+<span id="L499"><span class="lineNum">     499</span> <span class="tlaUNC">           0 :     list.sort((a, b) {</span></span>
+<span id="L500"><span class="lineNum">     500</span> <span class="tlaUNC">           0 :       final atA = (a['completedAt'] as Timestamp?)?.toDate() ?? DateTime(2000);</span></span>
+<span id="L501"><span class="lineNum">     501</span> <span class="tlaUNC">           0 :       final atB = (b['completedAt'] as Timestamp?)?.toDate() ?? DateTime(2000);</span></span>
+<span id="L502"><span class="lineNum">     502</span> <span class="tlaUNC">           0 :       return atB.compareTo(atA);</span></span>
+<span id="L503"><span class="lineNum">     503</span>              :     });</span>
+<span id="L504"><span class="lineNum">     504</span>              :     return list;</span>
+<span id="L505"><span class="lineNum">     505</span>              :   }</span>
+<span id="L506"><span class="lineNum">     506</span>              : </span>
+<span id="L507"><span class="lineNum">     507</span> <span class="tlaUNC">           0 :   static String _newCode() {</span></span>
+<span id="L508"><span class="lineNum">     508</span> <span class="tlaUNC">           0 :     final r = Random.secure();</span></span>
+<span id="L509"><span class="lineNum">     509</span> <span class="tlaUNC">           0 :     return List.generate(6, (_) =&gt; r.nextInt(10)).join();</span></span>
+<span id="L510"><span class="lineNum">     510</span>              :   }</span>
+<span id="L511"><span class="lineNum">     511</span>              : }</span>
+        </pre>
+              </td>
+            </tr>
+          </table>
+          <br>
+
+          <table width="100%" border=0 cellspacing=0 cellpadding=0>
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+            <tr><td class="versionInfo">Generated by: <a href="https://github.com/linux-test-project/lcov" target="_parent">LCOV version 2.6-0</a></td></tr>
+          </table>
+          <br>
+
+</body>
+</html>
