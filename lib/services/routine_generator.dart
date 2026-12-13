@@ -180,6 +180,7 @@ class RoutineGenerator {
     final beginner = level == Level.beginner;
     switch (goal) {
       case Goal.gainMuscle:
+      case Goal.recomp:
         return d.compound
             ? (sets: '${beginner ? 3 : 4} x 8-10$suffix', rest: max(d.restSeconds, 90))
             : (sets: '3 x 10-12$suffix', rest: 60);

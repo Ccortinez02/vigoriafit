@@ -186,13 +186,13 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             onChanged: (v) => setState(() => _p.hasGym = v),
           ),
-          _stepperTile(
+          _sliderTile(
             'Días por semana',
+            _p.daysPerWeek.toDouble(),
+            1,
+            7,
+            (v) => setState(() => _p.daysPerWeek = v.round()),
             '${_p.daysPerWeek}',
-            _p.daysPerWeek > 1,
-            _p.daysPerWeek < 7,
-            () => setState(() => _p.daysPerWeek--),
-            () => setState(() => _p.daysPerWeek++),
           ),
           Builder(builder: (context) {
             final restSec = AppStore.instance.defaultRestSeconds;
@@ -1113,13 +1113,13 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _stepperTile(
+  Widget _sliderTile(
     String label,
+    double value,
+    double min,
+    double max,
+    ValueChanged<double> onChanged,
     String display,
-    bool canDecrement,
-    bool canIncrement,
-    VoidCallback onDecrement,
-    VoidCallback onIncrement,
   ) {
     return Padding(
       padding: const EdgeInsets.only(top: 4),
