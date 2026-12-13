@@ -1,6 +1,7 @@
 # Registro de Cambios y Respaldo — 5 de diciembre de 2026
 
-**Rama:** `steven-test`  
+**Rama origen:** `steven-test`  
+**Rama destino:** `feature/rutinas-ia`  
 **Base:** `main` (merge `56253ef`)
 
 ---
