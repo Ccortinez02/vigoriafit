@@ -87,6 +87,8 @@ class _ProgressTabState extends State<ProgressTab> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                _bmiBarCard(p.bmi, p.bmiLabel),
                 const SizedBox(height: 20),
 
                 // Gráfico de peso
@@ -667,6 +669,119 @@ class _ProgressTabState extends State<ProgressTab> {
           ],
         ),
       );
+
+  Widget _bmiBarCard(double bmi, String label) {
+    final color = bmi < 18.5
+        ? Colors.lightBlue
+        : (bmi < 25
+            ? AppColors.success
+            : (bmi < 30 ? AppColors.warn : AppColors.danger));
+    // Rango visual de 14 a 38
+    final norm = ((bmi - 14.0) / (38.0 - 14.0)).clamp(0.0, 1.0);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  'Rango IMC (${bmi.toStringAsFixed(1)})',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            LayoutBuilder(
+              builder: (_, c) {
+                final w = c.maxWidth;
+                final pos = (norm * w).clamp(6.0, w - 6.0);
+                return SizedBox(
+                  height: 18,
+                  child: Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                                flex: 45,
+                                child: Container(
+                                    height: 8,
+                                    color: Colors.lightBlue.withValues(alpha: 0.7))),
+                            Expanded(
+                                flex: 65,
+                                child: Container(
+                                    height: 8,
+                                    color: AppColors.success.withValues(alpha: 0.75))),
+                            Expanded(
+                                flex: 50,
+                                child: Container(
+                                    height: 8,
+                                    color: AppColors.warn.withValues(alpha: 0.8))),
+                            Expanded(
+                                flex: 80,
+                                child: Container(
+                                    height: 8,
+                                    color: AppColors.danger.withValues(alpha: 0.8))),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        left: pos - 6,
+                        child: Container(
+                          width: 12,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            color: AppColors.ink,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Bajo', style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                Text('Normal', style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                Text('Sobrepeso', style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                Text('Obesidad', style: TextStyle(fontSize: 10, color: AppColors.muted)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _stat(String label, String value, Color color) {
     return Expanded(

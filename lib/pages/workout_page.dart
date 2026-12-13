@@ -51,34 +51,39 @@ class _WorkoutTabState extends State<WorkoutTab> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
               children: [
-                Row(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text('Entrenamientos',
-                          style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.ink)),
-                    ),
-                    TextButton.icon(
-                      icon: const Icon(Icons.calendar_month_rounded, size: 18),
-                      label: const Text('Historial'),
-                      style: TextButton.styleFrom(
-                          foregroundColor: AppColors.ink,
-                          padding: const EdgeInsets.symmetric(horizontal: 8)),
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const WorkoutHistoryPage())),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) =>
-                                  const PlacesPage(initialKind: PlaceKind.gym))),
-                      icon: const Icon(Icons.place_rounded, size: 16),
-                      label: const Text('Cerca'),
-                      style:
-                          TextButton.styleFrom(foregroundColor: AppColors.brand),
+                    Text('Entrenamientos',
+                        style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.ink)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        TextButton.icon(
+                          icon: const Icon(Icons.calendar_month_rounded, size: 18),
+                          label: const Text('Historial'),
+                          style: TextButton.styleFrom(
+                              foregroundColor: AppColors.ink,
+                              padding: const EdgeInsets.symmetric(horizontal: 8)),
+                          onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => const WorkoutHistoryPage())),
+                        ),
+                        const SizedBox(width: 4),
+                        TextButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      const PlacesPage(initialKind: PlaceKind.gym))),
+                          icon: const Icon(Icons.place_rounded, size: 16),
+                          label: const Text('Cerca'),
+                          style:
+                              TextButton.styleFrom(foregroundColor: AppColors.brand),
+                        ),
+                      ],
                     ),
                   ],
                 ),
