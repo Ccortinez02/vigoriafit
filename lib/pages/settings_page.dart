@@ -132,24 +132,31 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 18),
 
-          _sub('Objetivo'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: Goal.values
-                .map(
-                  (g) => _chip(
-                    '${g.emoji} ${g.label}',
-                    _p.goal == g,
-                    () => setState(() => _p.goal = g),
-                  ),
-                )
-                .toList(),
+          _sectionCard(
+            title: 'Objetivo',
+            subtitle: _p.goal.desc,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: Goal.values
+                  .map(
+                    (g) => _chip(
+                      '${g.emoji} ${g.label}',
+                      _p.goal == g,
+                      () => setState(() => _p.goal = g),
+                    ),
+                  )
+                  .toList(),
+            ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
           _sub('Nivel'),
+          const SizedBox(height: 4),
+          Text(
+            'Ajusta la intensidad y dificultad de las rutinas recomendadas.',
+            style: TextStyle(fontSize: 12, color: AppColors.muted),
+          ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -295,98 +302,105 @@ class _SettingsPageState extends State<SettingsPage> {
           }),
 
           const SizedBox(height: 26),
-          _sub('Tu cuerpo'),
-          const SizedBox(height: 8),
-          Builder(builder: (context) {
-            final u = AppStore.instance.units;
-            final weightMin = u.canonicalWeight(u.weightMin);
-            final weightMax = u.canonicalWeight(u.weightMax);
-            final heightMin = u.canonicalHeight(u.heightMin);
-            final heightMax = u.canonicalHeight(u.heightMax);
-            return Column(
+          _sectionCard(
+            title: 'Tu cuerpo',
+            subtitle: 'Toca un valor para editarlo manualmente.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _stepperTile(
-                  'Edad',
-                  '${_p.age} años',
-                  _p.age > 12,
-                  _p.age < 90,
-                  () => setState(() => _p.age--),
-                  () => setState(() => _p.age++),
+                Row(
+                  children: Sex.values.map((s) {
+                    final selected = _p.sex == s;
+                    return Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(right: s == Sex.male ? 8 : 0),
+                        child: ChoiceChip(
+                          label: SizedBox(
+                            width: double.infinity,
+                            child: Text(s.label, textAlign: TextAlign.center),
+                          ),
+                          selected: selected,
+                          onSelected: (_) => setState(() => _p.sex = s),
+                        ),
+                      ),
+                    );
+                  }).toList(),
                 ),
-                _stepperTile(
-                  'Estatura',
-                  u.formatHeight(_p.heightCm),
-                  _p.heightCm > heightMin,
-                  _p.heightCm < heightMax,
-                  () => setState(() => _p.heightCm = (_p.heightCm - 1).clamp(heightMin, heightMax)),
-                  () => setState(() => _p.heightCm = (_p.heightCm + 1).clamp(heightMin, heightMax)),
-                ),
-                _stepperTile(
-                  'Peso actual',
-                  u.formatWeight(_p.weightKg),
-                  _p.weightKg > weightMin,
-                  _p.weightKg < weightMax,
-                  () => setState(() => _p.weightKg = (_p.weightKg - 0.5).clamp(weightMin, weightMax)),
-                  () => setState(() => _p.weightKg = (_p.weightKg + 0.5).clamp(weightMin, weightMax)),
-                ),
-                _stepperTile(
-                  'Peso meta',
-                  u.formatWeight(_p.targetWeightKg),
-                  _p.targetWeightKg > weightMin,
-                  _p.targetWeightKg < weightMax,
-                  () => setState(() => _p.targetWeightKg = (_p.targetWeightKg - 0.5).clamp(weightMin, weightMax)),
-                  () => setState(() => _p.targetWeightKg = (_p.targetWeightKg + 0.5).clamp(weightMin, weightMax)),
-                ),
+                const SizedBox(height: 8),
+                Builder(builder: (context) {
+                  final u = AppStore.instance.units;
+                  return Column(
+                    children: [
+                      _sliderTile(
+                        'Edad',
+                        _p.age.toDouble(),
+                        12,
+                        90,
+                        (v) => setState(() => _p.age = v.round()),
+                        '${_p.age} años',
+                      ),
+                      _sliderTile(
+                        'Estatura',
+                        u.displayHeight(_p.heightCm),
+                        u.heightMin,
+                        u.heightMax,
+                        (v) => setState(() => _p.heightCm = u.canonicalHeight(v)),
+                        u.formatHeight(_p.heightCm),
+                      ),
+                      _sliderTile(
+                        'Peso actual',
+                        u.displayWeight(_p.weightKg),
+                        u.weightMin,
+                        u.weightMax,
+                        (v) => setState(() => _p.weightKg = u.canonicalWeight(v)),
+                        u.formatWeight(_p.weightKg),
+                      ),
+                      _sliderTile(
+                        'Peso meta',
+                        u.displayWeight(_p.targetWeightKg),
+                        u.weightMin,
+                        u.weightMax,
+                        (v) => setState(
+                            () => _p.targetWeightKg = u.canonicalWeight(v)),
+                        u.formatWeight(_p.targetWeightKg),
+                      ),
+                    ],
+                  );
+                }),
               ],
-            );
-          }),
+            ),
+          ),
 
-          const SizedBox(height: 26),
-          _sub('Condiciones de salud'),
-          const SizedBox(height: 4),
-          Text(
-            'Ajusta comidas, suplementos y ejercicios para que sean seguros.',
-            style: TextStyle(fontSize: 12, color: AppColors.muted),
+          const SizedBox(height: 16),
+          _sectionCard(
+            title: 'Condiciones de salud',
+            subtitle: 'Ajusta comidas, suplementos y ejercicios para que sean seguros.',
+            child: _pickerTile(
+              _p.conditions.isEmpty
+                  ? 'Ninguna seleccionada'
+                  : _p.conditions.map((c) => c.label).join(', '),
+              () => _openMultiSelectSheet<HealthCondition>(
+                title: 'Condiciones de salud',
+                options: HealthCondition.values,
+                selected: _p.conditions,
+                labelOf: (c) => c.label,
+              ),
+            ),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: HealthCondition.values.map((c) {
-              final selected = _p.conditions.contains(c);
-              return _chip(
-                c.label,
-                selected,
-                () => setState(() {
-                  if (selected) {
-                    _p.conditions.remove(c);
-                  } else {
-                    _p.conditions.add(c);
-                  }
-                }),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 18),
-          _sub('Alergias / intolerancias'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: Allergy.values.map((a) {
-              final selected = _p.allergies.contains(a);
-              return _chip(
-                a.label,
-                selected,
-                () => setState(() {
-                  if (selected) {
-                    _p.allergies.remove(a);
-                  } else {
-                    _p.allergies.add(a);
-                  }
-                }),
-              );
-            }).toList(),
+          const SizedBox(height: 16),
+          _sectionCard(
+            title: 'Alergias / intolerancias',
+            child: _pickerTile(
+              _p.allergies.isEmpty
+                  ? 'Ninguna seleccionada'
+                  : _p.allergies.map((a) => a.label).join(', '),
+              () => _openMultiSelectSheet<Allergy>(
+                title: 'Alergias / intolerancias',
+                options: Allergy.values,
+                selected: _p.allergies,
+                labelOf: (a) => a.label,
+              ),
+            ),
           ),
 
           const SizedBox(height: 24),
@@ -517,7 +531,12 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_deleting) return;
 
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No hay sesión activa para eliminar.')),
+      );
+      return;
+    }
 
     final providers = user.providerData.map((p) => p.providerId).toList();
     final isGoogle = providers.contains('google.com');
@@ -1115,28 +1134,224 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
-          IconButton(
-            onPressed: canDecrement ? onDecrement : null,
-            icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
-            visualDensity: VisualDensity.compact,
-          ),
-          SizedBox(
-            width: 76,
-            child: Text(
-              display,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontWeight: FontWeight.w800,
-                color: AppColors.brand,
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _editNumberDialog(label, value, min, max, onChanged),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    display,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.brand,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.edit, size: 13, color: AppColors.brand),
+                ],
               ),
             ),
           ),
-          IconButton(
-            onPressed: canIncrement ? onIncrement : null,
-            icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
-            visualDensity: VisualDensity.compact,
+          SizedBox(
+            width: 150,
+            child: Slider(
+              value: value.clamp(min, max),
+              min: min,
+              max: max,
+              divisions: (max - min).round(),
+              activeColor: AppColors.brand,
+              onChanged: onChanged,
+            ),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _editNumberDialog(
+    String label,
+    double current,
+    double min,
+    double max,
+    ValueChanged<double> onChanged,
+  ) async {
+    final ctrl = TextEditingController(
+      text: current == current.roundToDouble()
+          ? current.round().toString()
+          : current.toStringAsFixed(1),
+    );
+    final res = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(label),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            hintText: '${min.round()} - ${max.round()}',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final parsed = double.tryParse(ctrl.text.trim().replaceAll(',', '.'));
+              if (parsed == null || !parsed.isFinite) return;
+              Navigator.pop(ctx, parsed.clamp(min, max));
+            },
+            child: const Text('Aceptar'),
+          ),
+        ],
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
+    if (res != null) onChanged(res);
+  }
+
+  Widget _sectionCard({
+    required String title,
+    String? subtitle,
+    required Widget child,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.faint.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppColors.ink,
+            ),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: TextStyle(fontSize: 12, color: AppColors.muted),
+            ),
+          ],
+          const SizedBox(height: 12),
+          child,
+        ],
+      ),
+    );
+  }
+
+  Widget _pickerTile(String summary, VoidCallback onTap) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.faint.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                summary,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, color: AppColors.ink),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right, color: AppColors.muted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMultiSelectSheet<T>({
+    required String title,
+    required List<T> options,
+    required List<T> selected,
+    required String Function(T) labelOf,
+  }) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Listo'),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: options.length,
+                    itemBuilder: (_, i) {
+                      final item = options[i];
+                      final isSel = selected.contains(item);
+                      return CheckboxListTile(
+                        title: Text(labelOf(item)),
+                        value: isSel,
+                        activeColor: AppColors.brand,
+                        onChanged: (_) {
+                          setSheetState(() {
+                            if (isSel) {
+                              selected.remove(item);
+                            } else {
+                              selected.add(item);
+                            }
+                          });
+                          setState(() {});
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

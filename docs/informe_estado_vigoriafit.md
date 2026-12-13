@@ -1,7 +1,7 @@
 # VigoriaFit — Informe de Estado para Entrega
 
 **Fecha:** 26 de noviembre de 2026  
-**Rama:** `steven-test` · **Commit:** `f7afe67`  
+**Rama:** `steven-test` · **Commit:** `b7a2db4`  
 **Versión:** `1.6.2+15`  
 **Dispositivo:** ZTE Z2357N (Android 13, físico) · iPhone (iOS, físico)
 

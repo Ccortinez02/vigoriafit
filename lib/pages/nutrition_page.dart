@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,6 +13,7 @@ import '../models/food_record.dart';
 import '../models/place.dart';
 import '../models/profile.dart';
 import '../models/water_record.dart';
+import '../services/open_food_facts_service.dart';
 import '../services/places.dart';
 import '../services/store.dart';
 import '../widgets/water_glasses.dart';
@@ -1966,6 +1969,10 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
   MealType _mealType = MealType.almuerzo;
   bool _saving = false;
   String? _error;
+  List<FoodCatalogItem> _offResults = const [];
+  bool _offLoading = false;
+  String? _offQueried;
+  Timer? _offDebounce;
 
   late int _slide;
   late Map<MealType, double> _mealBudgets;
@@ -1977,7 +1984,21 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
     _slide = widget.editing != null ? 0 : widget.initialSlide.clamp(0, 1);
     final e = widget.editing;
     if (e != null) {
-      _selected = FoodCatalog.byId(e.foodId);
+      _selected = FoodCatalog.byId(e.foodId) ??
+          FoodCatalogItem(
+            id: e.foodId,
+            name: e.foodName,
+            preparation: e.foodId.startsWith('off_')
+                ? 'Open Food Facts'
+                : (e.aiSource ?? 'Registro guardado'),
+            refQty: e.refQty,
+            refUnit: e.refUnit,
+            kcal: e.kcalRef,
+            proteinG: e.proteinRef,
+            carbsG: e.carbsRef,
+            fatG: e.fatRef,
+            source: e.aiSource ?? 'Snapshot guardado',
+          );
       _qtyCtrl.text = e.quantity.toStringAsFixed(
           e.quantity == e.quantity.roundToDouble() ? 0 : 1);
       _mealType = e.mealType;
@@ -1988,12 +2009,32 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
     _mealBudgets = {
       for (final m in MealType.values) m: store.mealKcalGoal(m).toDouble(),
     };
-    _searchCtrl.addListener(() => setState(() {}));
+    _searchCtrl.addListener(_onSearchChanged);
     _qtyCtrl.addListener(() => setState(() {}));
+  }
+
+  void _onSearchChanged() {
+    setState(() {});
+    _offDebounce?.cancel();
+    final q = _searchCtrl.text.trim();
+    if (_selected != null || q.length < 3) {
+      if (_offResults.isNotEmpty || _offLoading || _offQueried != null) {
+        setState(() {
+          _offResults = const [];
+          _offLoading = false;
+          _offQueried = null;
+        });
+      }
+      return;
+    }
+    _offDebounce = Timer(const Duration(milliseconds: 500), () {
+      _searchOpenFoodFacts(q);
+    });
   }
 
   @override
   void dispose() {
+    _offDebounce?.cancel();
     _searchCtrl.dispose();
     _qtyCtrl.dispose();
     super.dispose();
@@ -2003,6 +2044,20 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
     final v = double.tryParse(_qtyCtrl.text.trim().replaceAll(',', '.'));
     if (v == null || v <= 0 || !v.isFinite) return null;
     return v;
+  }
+
+  Future<void> _searchOpenFoodFacts(String q) async {
+    if (!mounted || _selected != null) return;
+    setState(() {
+      _offLoading = true;
+      _offQueried = q;
+    });
+    final res = await OpenFoodFactsService.search(q);
+    if (!mounted || _searchCtrl.text.trim() != q) return;
+    setState(() {
+      _offResults = res;
+      _offLoading = false;
+    });
   }
 
   @override
@@ -2127,27 +2182,51 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  if (results != null && results.isEmpty)
+                  if (results != null && results.isEmpty && _offResults.isEmpty && !_offLoading)
                     Text('Sin resultados para "${_searchCtrl.text}".',
                         style: TextStyle(fontSize: 13, color: AppColors.muted)),
                   if (results != null)
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 220),
+                      constraints: const BoxConstraints(maxHeight: 260),
                       child: ListView.builder(
                         shrinkWrap: true,
-                        itemCount: results.length,
+                        itemCount: results.length + _offResults.length,
                         itemBuilder: (_, i) {
-                          final item = results[i];
+                          final isLocal = i < results.length;
+                          final item = isLocal
+                              ? results[i]
+                              : _offResults[i - results.length];
                           return ListTile(
                             dense: true,
-                            title: Text(item.name),
-                            subtitle: Text('${item.preparation} · ${item.refQty.toStringAsFixed(0)} ${item.refUnit} → ${item.kcal.toStringAsFixed(0)} kcal'),
+                            title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(isLocal
+                                ? '${item.preparation} · ${item.refQty.toStringAsFixed(0)} ${item.refUnit} → ${item.kcal.toStringAsFixed(0)} kcal'
+                                : 'Open Food Facts · ${item.refQty.toStringAsFixed(0)} ${item.refUnit} → ${item.kcal.toStringAsFixed(0)} kcal'),
                             onTap: () {
-                              setState(() => _selected = item);
+                              setState(() {
+                                _selected = item;
+                                _offResults = const [];
+                                _offQueried = null;
+                              });
                               _searchCtrl.clear();
                             },
                           );
                         },
+                      ),
+                    ),
+                  if (_offLoading)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 8),
+                          Text('Buscando más opciones...', style: TextStyle(fontSize: 12)),
+                        ],
                       ),
                     ),
                 ] else ...[
