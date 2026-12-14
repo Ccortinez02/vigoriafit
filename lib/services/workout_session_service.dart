@@ -202,6 +202,28 @@ class WorkoutSessionService extends ChangeNotifier {
     }
   }
 
+  /// Reemplaza un ejercicio de la sesión activa por otro (p. ej. porque la
+  /// máquina o las mancuernas están ocupadas). Las series ya registradas del
+  /// ejercicio reemplazado se descartan.
+  Future<void> replaceExercise(
+    int exerciseIndex,
+    SessionExercise replacement,
+    AccountPreferences prefs,
+  ) async {
+    if (_operationInProgress) return;
+    _operationInProgress = true;
+    try {
+      final session = _active;
+      if (session == null || !session.isActive) return;
+      if (exerciseIndex < 0 || exerciseIndex >= session.exercises.length) return;
+      session.exercises[exerciseIndex] = replacement;
+      notifyListeners();
+      await _persistActive(prefs);
+    } finally {
+      _operationInProgress = false;
+    }
+  }
+
   /// Corrige una serie ya registrada (por id estable). No-op si no existe.
   Future<void> updateSeries(
     int exerciseIndex,

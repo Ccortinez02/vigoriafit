@@ -54,7 +54,7 @@ class _CoachTabState extends State<CoachTab> {
   @override
   void initState() {
     super.initState();
-    final adapter = kUseGeminiAI
+    final AiAdapter adapter = kUseGeminiAI
         ? GeminiAdapter()
         : MockAiAdapter(injectError: AiError.noConfig);
     _coach = CoachService(adapter);

@@ -19,17 +19,30 @@ class WaterService extends ChangeNotifier {
   static const _kRecords = 'water_records_v1';
   static const _kGoal    = 'water_goal_ml_v1';
   static const _defaultGoalMl = 2000;
+  static const _kGlass   = 'water_glass_ml_v1';
+  static const defaultGlassMl = 250;
+  static const glassOptions = [150, 200, 250, 300, 350, 400, 500];
 
   String? _uid;
   AccountPreferences? _prefs;
   final List<WaterRecord> _records = [];
   int _goalMl = _defaultGoalMl;
+  int _glassMl = defaultGlassMl;
   String? _syncError;
   final Set<String> _pendingSyncIds = {};
   final Set<String> _pendingDeleteIds = {};
 
   List<WaterRecord> get records => List.unmodifiable(_records);
   int get goalMl => _goalMl;
+
+  /// Tamaño del vaso del usuario (ml). Se usa para mostrar el agua en vasos.
+  int get glassMl => _glassMl;
+
+  /// Vasos que equivalen a la meta diaria (redondeado hacia arriba).
+  int get goalGlasses => (_goalMl / _glassMl).ceil().clamp(1, 30);
+
+  /// Vasos (con fracción) que equivalen a [ml].
+  double glassesFor(int ml) => ml / _glassMl;
   String? get syncError => _syncError;
   bool get hasPendingSync => _pendingSyncIds.isNotEmpty || _pendingDeleteIds.isNotEmpty;
 
@@ -40,6 +53,7 @@ class WaterService extends ChangeNotifier {
     _uid   = uid;
     _records.clear();
     _goalMl = prefs.getInt(_kGoal) ?? _defaultGoalMl;
+    _glassMl = prefs.getInt(_kGlass) ?? defaultGlassMl;
     final raw = prefs.getStringList(_kRecords) ?? [];
     for (final s in raw) {
       try {
@@ -58,6 +72,7 @@ class WaterService extends ChangeNotifier {
     _prefs   = null;
     _records.clear();
     _goalMl  = _defaultGoalMl;
+    _glassMl = defaultGlassMl;
     _syncError = null;
     _pendingSyncIds.clear();
     _pendingDeleteIds.clear();
@@ -84,6 +99,32 @@ class WaterService extends ChangeNotifier {
     notifyListeners();
     final p = _prefs;
     if (p != null) await p.setInt(_kGoal, ml);
+  }
+
+  /// Cambia el tamaño del vaso (solo afecta cómo se muestra y cuánto suma
+  /// "+1 vaso"; los registros siguen guardados en ml).
+  Future<void> setGlassMl(int ml) async {
+    if (ml < 50 || ml > 1500) {
+      throw ArgumentError('El vaso debe tener entre 50 y 1500 ml.');
+    }
+    _glassMl = ml;
+    notifyListeners();
+    final p = _prefs;
+    if (p != null) await p.setInt(_kGlass, ml);
+  }
+
+  /// Suma un vaso (o una fracción de vaso) al día de hoy.
+  Future<WaterRecord> addGlass([double glasses = 1]) =>
+      add((glassMl * glasses).round());
+
+  /// Quita el último registro de hoy (para "deshacer" un vaso).
+  /// Devuelve el registro quitado, o null si no había ninguno.
+  Future<WaterRecord?> removeLastToday() async {
+    final today = forDay(DateTime.now());
+    if (today.isEmpty) return null;
+    final last = today.last;
+    await delete(last.id);
+    return last;
   }
 
   // ── CRUD ──────────────────────────────────────────────────────────────────

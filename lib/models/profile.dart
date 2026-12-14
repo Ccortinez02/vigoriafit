@@ -2,7 +2,20 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 /// Objetivo de salud del usuario. Define rutinas, metas y consejos.
-enum Goal { loseFat, gainMuscle, maintain, health }
+enum Goal { loseFat, gainMuscle, maintain, health, recomp }
+
+enum Sex { male, female }
+
+extension SexX on Sex {
+  String get label => switch (this) {
+        Sex.male => 'Hombre',
+        Sex.female => 'Mujer',
+      };
+  int get bmrOffset => switch (this) {
+        Sex.male => 5,
+        Sex.female => -161,
+      };
+}
 
 extension GoalX on Goal {
   String get label => switch (this) {
@@ -10,6 +23,7 @@ extension GoalX on Goal {
         Goal.gainMuscle => 'Subir masa',
         Goal.maintain => 'Mantenerme',
         Goal.health => 'Salud general',
+        Goal.recomp => 'Recomposición',
       };
 
   String get emoji => switch (this) {
@@ -17,6 +31,7 @@ extension GoalX on Goal {
         Goal.gainMuscle => '💪',
         Goal.maintain => '⚖️',
         Goal.health => '🌱',
+        Goal.recomp => '⚡',
       };
 
   IconData get icon => switch (this) {
@@ -24,6 +39,7 @@ extension GoalX on Goal {
         Goal.gainMuscle => Icons.fitness_center_rounded,
         Goal.maintain => Icons.balance_rounded,
         Goal.health => Icons.favorite_rounded,
+        Goal.recomp => Icons.bolt_rounded,
       };
 
   String get desc => switch (this) {
@@ -31,6 +47,7 @@ extension GoalX on Goal {
         Goal.gainMuscle => 'Ganar músculo y fuerza de a poco.',
         Goal.maintain => 'Mantener tu peso y estar activo.',
         Goal.health => 'Sentirte mejor, con más energía.',
+        Goal.recomp => 'Bajar grasa y ganar músculo a la vez.',
       };
 }
 
@@ -99,6 +116,7 @@ class Profile {
   String name;
   Goal goal;
   Level level;
+  Sex sex;
   int age;
   double heightCm;
   double weightKg;
@@ -116,6 +134,7 @@ class Profile {
     this.name = '',
     this.goal = Goal.health,
     this.level = Level.beginner,
+    this.sex = Sex.male,
     this.age = 20,
     this.heightCm = 170,
     this.weightKg = 70,
@@ -146,11 +165,12 @@ class Profile {
   /// ajustada por objetivo), o meta personalizada si el usuario la definió.
   int get dailyKcal {
     if (customKcal != null && customKcal! > 0) return customKcal!;
-    final bmr = (10 * weightKg) + (6.25 * heightCm) - (5 * age) + 5;
+    final bmr = (10 * weightKg) + (6.25 * heightCm) - (5 * age) + sex.bmrOffset;
     final maintenance = bmr * (1.2 + daysPerWeek * 0.06);
     final adj = switch (goal) {
       Goal.loseFat => -0.18,
       Goal.gainMuscle => 0.12,
+      Goal.recomp => -0.05,
       _ => 0.0,
     };
     return (maintenance * (1 + adj)).round();
@@ -160,6 +180,7 @@ class Profile {
   int get proteinGrams {
     if (customProtein != null && customProtein! > 0) return customProtein!;
     final perKg = switch (goal) {
+      Goal.recomp => 2.1,
       Goal.gainMuscle => 2.0,
       Goal.loseFat => 1.8,
       _ => 1.5,
@@ -188,6 +209,7 @@ class Profile {
         'name': name,
         'goal': goal.index,
         'level': level.index,
+        'sex': sex.index,
         'age': age,
         'heightCm': heightCm,
         'weightKg': weightKg,
@@ -204,8 +226,9 @@ class Profile {
 
   factory Profile.fromMap(Map<String, dynamic> m) => Profile(
         name: m['name'] ?? '',
-        goal: Goal.values[(m['goal'] ?? 3).clamp(0, 3)],
+        goal: Goal.values[(m['goal'] ?? 3).clamp(0, Goal.values.length - 1)],
         level: Level.values[(m['level'] ?? 0).clamp(0, 2)],
+        sex: Sex.values[((m['sex'] ?? 0) as int).clamp(0, 1)],
         age: (m['age'] ?? 20),
         heightCm: (m['heightCm'] ?? 170).toDouble(),
         weightKg: (m['weightKg'] ?? 70).toDouble(),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,8 +13,10 @@ import '../models/food_record.dart';
 import '../models/place.dart';
 import '../models/profile.dart';
 import '../models/water_record.dart';
+import '../services/open_food_facts_service.dart';
 import '../services/places.dart';
 import '../services/store.dart';
+import '../widgets/water_glasses.dart';
 import 'food_scanner_page.dart';
 import 'places_page.dart';
 
@@ -502,63 +506,16 @@ class _NutritionTabState extends State<NutritionTab> {
   List<Widget> _waterTab() {
     final s     = AppStore.instance;
     final today = DateTime.now();
-    final totalMl = s.waters.totalMlForDay(today);
     final goalMl  = s.waterGoalMl;
     final records = s.waters.forDay(today);
 
     return [
-      _waterSummaryCard(totalMl: totalMl, goalMl: goalMl),
-      const SizedBox(height: 12),
-
-      // Botones rápidos con padding compacto y FittedBox para no desbordar ni separar texto
-      Row(children: [
-        for (final ml in [200, 250, 500]) ...[
-          Expanded(
-            child: OutlinedButton(
-              onPressed: () => _addWater(ml),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 11),
-                side: const BorderSide(color: AppColors.water),
-                foregroundColor: AppColors.water,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text('+$ml ml',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-        Expanded(
-          child: ElevatedButton(
-            onPressed: () => _customWaterDialog(context),
-            style: ElevatedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 11),
-              backgroundColor: AppColors.water,
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            child: const FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text('Otro',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-            ),
-          ),
-        ),
-      ]),
-      const SizedBox(height: 8),
-      Row(children: [
-        const Spacer(),
-        TextButton.icon(
-          onPressed: () => _adjustGoalDialog(context, goalMl),
-          icon: const Icon(Icons.tune_rounded, size: 15),
-          label: const Text('Ajustar meta'),
-          style: TextButton.styleFrom(foregroundColor: AppColors.muted),
-        ),
-      ]),
-      const SizedBox(height: 8),
+      // Agua en vasos: tocar un vaso vacío suma uno; "Quitar" deshace.
+      WaterGlassesCard(
+        onOtherAmount: () => _customWaterDialog(context),
+        onAdjustGoal: () => _adjustGoalDialog(context, goalMl),
+      ),
+      const SizedBox(height: 16),
 
       if (records.isEmpty)
         Text('No hay registros de agua hoy.',
@@ -1407,46 +1364,6 @@ class _NutritionTabState extends State<NutritionTab> {
     );
   }
 
-  Widget _waterSummaryCard({required int totalMl, required int goalMl}) {
-    final pct = (totalMl / goalMl).clamp(0, 1).toDouble();
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.line),
-      ),
-      child: Column(children: [
-        Row(children: [
-          const Icon(Icons.water_drop_rounded, color: AppColors.water),
-          const SizedBox(width: 10),
-          Expanded(child: Text('$totalMl ml de $goalMl ml',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink))),
-          if (totalMl >= goalMl)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppColors.success.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text('¡Meta alcanzada!',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.success)),
-            ),
-        ]),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(
-            value: pct,
-            minHeight: 9,
-            backgroundColor: AppColors.line,
-            color: AppColors.water,
-          ),
-        ),
-      ]),
-    );
-  }
-
   // ── Tiles de registros ────────────────────────────────────────────────────
 
   Widget _foodRecordTile(FoodRecord r, {bool isEditable = true}) {
@@ -1561,7 +1478,9 @@ class _NutritionTabState extends State<NutritionTab> {
       child: Row(children: [
         const Icon(Icons.water_drop_rounded, size: 16, color: AppColors.water),
         const SizedBox(width: 8),
-        Expanded(child: Text('${r.amountMl} ml · ${fmt.format(r.recordedAt)}',
+        Expanded(child: Text(
+            '${glassesLabel(AppStore.instance.waters.glassesFor(r.amountMl))} · '
+            '${r.amountMl} ml · ${fmt.format(r.recordedAt)}',
             style: TextStyle(fontSize: 13, color: AppColors.ink))),
         IconButton(
           icon: const Icon(Icons.edit_rounded, size: 16),
@@ -2050,6 +1969,10 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
   MealType _mealType = MealType.almuerzo;
   bool _saving = false;
   String? _error;
+  List<FoodCatalogItem> _offResults = const [];
+  bool _offLoading = false;
+  String? _offQueried;
+  Timer? _offDebounce;
 
   late int _slide;
   late Map<MealType, double> _mealBudgets;
@@ -2061,7 +1984,21 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
     _slide = widget.editing != null ? 0 : widget.initialSlide.clamp(0, 1);
     final e = widget.editing;
     if (e != null) {
-      _selected = FoodCatalog.byId(e.foodId);
+      _selected = FoodCatalog.byId(e.foodId) ??
+          FoodCatalogItem(
+            id: e.foodId,
+            name: e.foodName,
+            preparation: e.foodId.startsWith('off_')
+                ? 'Open Food Facts'
+                : (e.aiSource ?? 'Registro guardado'),
+            refQty: e.refQty,
+            refUnit: e.refUnit,
+            kcal: e.kcalRef,
+            proteinG: e.proteinRef,
+            carbsG: e.carbsRef,
+            fatG: e.fatRef,
+            source: e.aiSource ?? 'Snapshot guardado',
+          );
       _qtyCtrl.text = e.quantity.toStringAsFixed(
           e.quantity == e.quantity.roundToDouble() ? 0 : 1);
       _mealType = e.mealType;
@@ -2072,12 +2009,32 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
     _mealBudgets = {
       for (final m in MealType.values) m: store.mealKcalGoal(m).toDouble(),
     };
-    _searchCtrl.addListener(() => setState(() {}));
+    _searchCtrl.addListener(_onSearchChanged);
     _qtyCtrl.addListener(() => setState(() {}));
+  }
+
+  void _onSearchChanged() {
+    setState(() {});
+    _offDebounce?.cancel();
+    final q = _searchCtrl.text.trim();
+    if (_selected != null || q.length < 3) {
+      if (_offResults.isNotEmpty || _offLoading || _offQueried != null) {
+        setState(() {
+          _offResults = const [];
+          _offLoading = false;
+          _offQueried = null;
+        });
+      }
+      return;
+    }
+    _offDebounce = Timer(const Duration(milliseconds: 500), () {
+      _searchOpenFoodFacts(q);
+    });
   }
 
   @override
   void dispose() {
+    _offDebounce?.cancel();
     _searchCtrl.dispose();
     _qtyCtrl.dispose();
     super.dispose();
@@ -2087,6 +2044,20 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
     final v = double.tryParse(_qtyCtrl.text.trim().replaceAll(',', '.'));
     if (v == null || v <= 0 || !v.isFinite) return null;
     return v;
+  }
+
+  Future<void> _searchOpenFoodFacts(String q) async {
+    if (!mounted || _selected != null) return;
+    setState(() {
+      _offLoading = true;
+      _offQueried = q;
+    });
+    final res = await OpenFoodFactsService.search(q);
+    if (!mounted || _searchCtrl.text.trim() != q) return;
+    setState(() {
+      _offResults = res;
+      _offLoading = false;
+    });
   }
 
   @override
@@ -2211,27 +2182,51 @@ class _FoodLogSheetState extends State<_FoodLogSheet> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  if (results != null && results.isEmpty)
+                  if (results != null && results.isEmpty && _offResults.isEmpty && !_offLoading)
                     Text('Sin resultados para "${_searchCtrl.text}".',
                         style: TextStyle(fontSize: 13, color: AppColors.muted)),
                   if (results != null)
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 220),
+                      constraints: const BoxConstraints(maxHeight: 260),
                       child: ListView.builder(
                         shrinkWrap: true,
-                        itemCount: results.length,
+                        itemCount: results.length + _offResults.length,
                         itemBuilder: (_, i) {
-                          final item = results[i];
+                          final isLocal = i < results.length;
+                          final item = isLocal
+                              ? results[i]
+                              : _offResults[i - results.length];
                           return ListTile(
                             dense: true,
-                            title: Text(item.name),
-                            subtitle: Text('${item.preparation} · ${item.refQty.toStringAsFixed(0)} ${item.refUnit} → ${item.kcal.toStringAsFixed(0)} kcal'),
+                            title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(isLocal
+                                ? '${item.preparation} · ${item.refQty.toStringAsFixed(0)} ${item.refUnit} → ${item.kcal.toStringAsFixed(0)} kcal'
+                                : 'Open Food Facts · ${item.refQty.toStringAsFixed(0)} ${item.refUnit} → ${item.kcal.toStringAsFixed(0)} kcal'),
                             onTap: () {
-                              setState(() => _selected = item);
+                              setState(() {
+                                _selected = item;
+                                _offResults = const [];
+                                _offQueried = null;
+                              });
                               _searchCtrl.clear();
                             },
                           );
                         },
+                      ),
+                    ),
+                  if (_offLoading)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 8),
+                          Text('Buscando más opciones...', style: TextStyle(fontSize: 12)),
+                        ],
                       ),
                     ),
                 ] else ...[

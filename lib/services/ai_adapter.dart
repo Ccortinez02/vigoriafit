@@ -103,6 +103,19 @@ abstract class AiAdapter {
   bool get isConfigured;
 }
 
+/// Capacidad opcional: generar JSON restringido a un esquema (salida
+/// estructurada). Separada de [AiAdapter] para no obligar a todas sus
+/// implementaciones (p. ej. adaptadores de prueba) a soportarla.
+abstract class JsonAiAdapter {
+  /// Devuelve el texto JSON crudo; quien llama debe validarlo.
+  Future<String> generateJson(
+    String prompt,
+    Schema schema, {
+    String? requestId,
+    Duration timeout,
+  });
+}
+
 // ── Esquema de respuesta estructurada para análisis de comida ─────────────────
 
 /// Esquema JSON que el modelo debe respetar al analizar imágenes de comida.
@@ -136,7 +149,7 @@ final _foodResponseSchema = Schema.object(
 
 // ── Adaptador real (Firebase AI Logic) ───────────────────────────────────────
 
-class GeminiAdapter implements AiAdapter {
+class GeminiAdapter implements AiAdapter, JsonAiAdapter {
   /// Firebase AI Logic siempre está configurado cuando Firebase está inicializado.
   /// No requiere API key en el cliente: la autenticación la gestiona Firebase Auth.
   @override
@@ -262,22 +275,92 @@ class GeminiAdapter implements AiAdapter {
       throw const AiException(AiError.unknown);
     }
   }
+
+  @override
+  Future<String> generateJson(
+    String prompt,
+    Schema schema, {
+    String? requestId,
+    Duration timeout = const Duration(seconds: 40),
+  }) async {
+    try {
+      final model = FirebaseAI.googleAI().generativeModel(
+        model: kGeminiModel,
+        generationConfig: GenerationConfig(
+          temperature: 0.6,
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        ),
+      );
+      final res =
+          await model.generateContent([Content.text(prompt)]).timeout(timeout);
+      if (res.promptFeedback?.blockReason != null) {
+        throw const AiException(AiError.blocked);
+      }
+      final text = res.text?.trim();
+      if (text == null || text.isEmpty) {
+        throw const AiException(AiError.invalidResponse, 'empty response');
+      }
+      return text;
+    } on AiException {
+      rethrow;
+    } on TimeoutException {
+      throw const AiException(AiError.timeout);
+    } on SocketException {
+      throw const AiException(AiError.noNetwork);
+    } on InvalidApiKey catch (e) {
+      throw AiException(AiError.noConfig, e.toString());
+    } on FirebaseAIException catch (e) {
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('quota') || msg.contains('resource_exhausted') || msg.contains('429')) {
+        throw AiException(AiError.quota, e.toString());
+      }
+      if (msg.contains('404') || msg.contains('not found') || msg.contains('not supported')) {
+        throw AiException(AiError.noConfig, 'Modelo $kGeminiModel no disponible: ${e.toString()}');
+      }
+      if (msg.contains('api_not_enabled') || msg.contains('service') || msg.contains('403')
+          || msg.contains('app check') || msg.contains('permission')) {
+        throw AiException(AiError.noConfig, e.toString());
+      }
+      throw AiException(AiError.unknown, e.toString());
+    } catch (e) {
+      throw AiException(AiError.unknown, e.toString());
+    }
+  }
 }
 
 // ── Adaptador simulado (tests) ────────────────────────────────────────────────
 
-class MockAiAdapter implements AiAdapter {
+class MockAiAdapter implements AiAdapter, JsonAiAdapter {
   AiError? injectError;
   String chatResponse;
   FoodAnalysisResult? foodResponse;
+  String jsonResponse;
   Duration delay;
+
+  /// Último prompt recibido por [generateJson] (para pruebas).
+  String? lastJsonPrompt;
 
   MockAiAdapter({
     this.injectError,
     this.chatResponse = 'Respuesta simulada del coach.',
     this.foodResponse,
+    this.jsonResponse = '{}',
     this.delay = Duration.zero,
   });
+
+  @override
+  Future<String> generateJson(
+    String prompt,
+    Schema schema, {
+    String? requestId,
+    Duration timeout = const Duration(seconds: 40),
+  }) async {
+    lastJsonPrompt = prompt;
+    if (delay > Duration.zero) await Future.delayed(delay);
+    if (injectError != null) throw AiException(injectError!);
+    return jsonResponse;
+  }
 
   @override
   bool get isConfigured => injectError != AiError.noConfig;
@@ -417,24 +500,62 @@ FoodAnalysisResult _parseAnalysis(String raw, String requestId) {
   );
 }
 
+/// Expuesto para pruebas unitarias.
+FoodCatalogItem? matchCatalogForTest(String name) => _matchCatalog(name);
+
+/// Palabras que no identifican un alimento por sí solas: artículos y
+/// preposiciones ("en", "de"…) y calificativos genéricos ("agua", "cocido"…).
+/// Antes se comparaban por substring y "en" (de "Atún en agua") calzaba con
+/// "energética", convirtiendo una bebida energética en atún.
+const _catalogStopwords = {
+  'de', 'del', 'en', 'con', 'sin', 'la', 'el', 'los', 'las', 'al', 'y', 'a',
+  'un', 'una', 'por', 'para', 'o',
+  'agua', 'natural', 'fresco', 'fresca', 'entero', 'entera', 'blanco',
+  'blanca', 'cocido', 'cocida', 'crudo', 'cruda', 'integral', 'atlantico',
+};
+
+String _normFood(String s) => s
+    .toLowerCase()
+    .replaceAll('á', 'a')
+    .replaceAll('é', 'e')
+    .replaceAll('í', 'i')
+    .replaceAll('ó', 'o')
+    .replaceAll('ú', 'u')
+    .replaceAll('ü', 'u')
+    .replaceAll('ñ', 'n');
+
+Set<String> _foodTokens(String s) => _normFood(s)
+    .split(RegExp(r'[^a-z]+'))
+    .where((w) => w.length >= 3 && !_catalogStopwords.contains(w))
+    .toSet();
+
+/// Misma palabra, tolerando plural ("huevo"/"huevos", "pan"/"panes") y
+/// variantes largas ("yogur"/"yogurt"). Nunca por substring corto.
+bool _sameFoodWord(String a, String b) {
+  if (a == b) return true;
+  if (a == '${b}s' || b == '${a}s' || a == '${b}es' || b == '${a}es') return true;
+  final short = a.length <= b.length ? a : b;
+  final long = a.length <= b.length ? b : a;
+  return short.length >= 5 && long.startsWith(short) && long.length - short.length <= 1;
+}
+
+/// Busca el alimento del catálogo que corresponde al nombre devuelto por la
+/// IA. Gana el que comparta más palabras significativas; null si ninguno.
 FoodCatalogItem? _matchCatalog(String name) {
-  final lower = name.toLowerCase();
-  final words = lower.split(RegExp(r'\s+'));
+  final words = _foodTokens(name);
+  if (words.isEmpty) return null;
+  FoodCatalogItem? best;
+  var bestScore = 0;
   for (final item in FoodCatalog.all) {
-    final itemName = item.name.toLowerCase();
-    final itemWords = itemName.split(RegExp(r'\s+'));
-    for (final w in words) {
-      if (w.length >= 4 && itemWords.any((iw) => iw.contains(w) || w.contains(iw))) {
-        return item;
-      }
-    }
-    // also check by id keywords
-    final idParts = item.id.split('_');
-    for (final w in words) {
-      if (w.length >= 4 && idParts.any((p) => p.contains(w) || w.contains(p))) {
-        return item;
-      }
+    final itemTokens = {
+      ..._foodTokens(item.name),
+      ..._foodTokens(item.id.replaceAll('_', ' ')),
+    };
+    final score = itemTokens.where((t) => words.any((w) => _sameFoodWord(w, t))).length;
+    if (score > bestScore) {
+      best = item;
+      bestScore = score;
     }
   }
-  return null;
+  return best;
 }

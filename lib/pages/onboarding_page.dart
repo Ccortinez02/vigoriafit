@@ -333,6 +333,27 @@ class _OnboardingPageState extends State<OnboardingPage> {
           'Con esto calculo tus calorías, proteína e '
               'IMC. Puedes cambiarlo luego.',
         ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(
+            children: Sex.values.map((s) {
+              final selected = _profile.sex == s;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: s == Sex.male ? 8 : 0),
+                  child: ChoiceChip(
+                    label: SizedBox(
+                      width: double.infinity,
+                      child: Text(s.label, textAlign: TextAlign.center),
+                    ),
+                    selected: selected,
+                    onSelected: (_) => setState(() => _profile.sex = s),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
         _numberRow(
           'Edad',
           '${_profile.age}',

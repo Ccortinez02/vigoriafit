@@ -15,7 +15,11 @@ import '../models/exercise_log.dart';
 import '../models/logs.dart';
 import '../models/profile.dart';
 import '../models/week_plan.dart';
+import '../models/workout.dart';
+import '../models/workout_session.dart';
+import '../data/workouts.dart';
 import 'notifications.dart';
+import 'week_planner.dart';
 import 'auth_service.dart';
 import 'account_preferences.dart';
 import 'profile_repository.dart';
@@ -122,6 +126,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   static const _kWaterReminder = 'brio_reminder_water_v1';
   static const _kWaterTimes = 'brio_water_times_v1';
   static const _kWeekPlan = 'brio_weekplan_v1';
+  static const _kCustomWorkouts = 'custom_workouts_v1';
   static const _kExerciseWeights = 'brio_exercise_weights_v1';
   static const _kGroupId = 'brio_group_id_v1';
   static const _kGroupCode = 'brio_group_code_v1';
@@ -171,6 +176,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   ];
   List<TimeOfDay> _waterTimes = List.of(_defaultWaterTimes);
   WeekPlan? _weekPlan;
+  final List<Workout> _customWorkouts = [];
   final Map<String, List<ExerciseWeightEntry>> _exerciseWeights = {};
   String _localUserId = '';
   bool _isTrainer = false;
@@ -197,6 +203,23 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   bool get waterReminderOn => _waterReminderOn;
   List<TimeOfDay> get waterTimes => List.unmodifiable(_waterTimes);
   WeekPlan? get weekPlan => _weekPlan;
+
+  /// Rutinas creadas o personalizadas por el usuario (más recientes primero).
+  List<Workout> get customWorkouts => List.unmodifiable(_customWorkouts);
+
+  /// Busca una rutina por id: propias, plan semanal y catálogo.
+  Workout? findWorkout(String id) {
+    for (final w in _customWorkouts) {
+      if (w.id == id) return w;
+    }
+    for (final d in _weekPlan?.days ?? const <DayPlan>[]) {
+      if (d.workout?.id == id) return d.workout;
+    }
+    for (final w in Workouts.all) {
+      if (w.id == id) return w;
+    }
+    return null;
+  }
 
   // ── Rol entrenador / grupos ──────────────────────────────────────────────
   String get localUserId => _localUserId;
@@ -239,6 +262,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     _lastWriteSeq.clear();   // _writeSeq global no se resetea: garantía A→B→A
     _exerciseWeights.clear();
     _weekPlan = null;
+    _customWorkouts.clear();
     _groupId = null;
     _groupCode = null;
     _isTrainer = false;
@@ -342,13 +366,20 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
             if (epoch == _epoch) _profileSyncState = SyncState.failed;
           }
         }
-        if (epoch == _epoch) await _updateReminders();
+        if (epoch == _epoch) {
+          try {
+            await _updateReminders();
+          } catch (e) {
+            debugPrint('No se pudieron programar recordatorios: $e');
+          }
+        }
       }
     } catch (e, st) {
       debugPrint('[_restoreAccount] error: $e\n$st');
       if (epoch != _epoch) return;
       _sessionError =
-          'No pudimos recuperar tu perfil. Revisa la conexión y vuelve a intentar.';
+          'No pudimos recuperar tu perfil. Revisa la conexión y vuelve a intentar.'
+          '\n\n${describeProfileError(e)}';
     } finally {
       if (epoch == _epoch) {
         _loaded = true;
@@ -358,6 +389,28 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> retryProfile() => _acceptSession(_auth.current, force: true);
+
+  /// Detalle legible del error al leer el perfil, para poder diagnosticarlo
+  /// con una captura de pantalla.
+  static String describeProfileError(Object e) {
+    final raw = e.toString();
+    final low = raw.toLowerCase();
+    final String hint;
+    if (low.contains('app check') || low.contains('appcheck') || low.contains('app-check')) {
+      hint = 'Firebase rechazó la app por App Check.';
+    } else if (low.contains('permission-denied') || low.contains('permission_denied')) {
+      hint = 'Firebase denegó el acceso (permission-denied): revisa App Check '
+          '"Enforce" o las reglas de Firestore.';
+    } else if (e is TimeoutException || low.contains('deadline') || low.contains('timeout')) {
+      hint = 'Firebase no respondió a tiempo.';
+    } else if (low.contains('unavailable') || low.contains('network')) {
+      hint = 'Sin conexión con Firebase.';
+    } else {
+      hint = 'Error inesperado.';
+    }
+    final detail = raw.length > 220 ? '${raw.substring(0, 220)}…' : raw;
+    return 'Detalle: $hint\n$detail';
+  }
 
   void _readAccountCache(AccountPreferences p) {
     final pj = p.getString(_kProfile);
@@ -418,7 +471,20 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       _waterTimes = List.of(_defaultWaterTimes);
     }
     final wpj = p.getString(_kWeekPlan);
-    _weekPlan = wpj != null ? WeekPlan.fromJson(wpj) : null;
+    try {
+      _weekPlan = wpj != null ? WeekPlan.fromJson(wpj) : null;
+    } catch (_) {
+      _weekPlan = null; // formato dañado: se regenera al abrir el plan
+    }
+    _customWorkouts.clear();
+    for (final raw in p.getStringList(_kCustomWorkouts) ?? const <String>[]) {
+      try {
+        final w = Workout.fromMap(jsonDecode(raw) as Map<String, dynamic>);
+        if (w.isCustom && w.exercises.isNotEmpty) _customWorkouts.add(w);
+      } catch (_) {
+        // Ignora entradas dañadas sin perder las demás.
+      }
+    }
     final ewj = p.getString(_kExerciseWeights);
     _exerciseWeights.clear();
     if (ewj != null) {
@@ -524,9 +590,12 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     double kg, {
     int? sets,
     int? reps,
+    int? seconds,
+    DateTime? at,
   }) async {
     final list = _exerciseWeights.putIfAbsent(exerciseName, () => []);
-    list.add(ExerciseWeightEntry(DateTime.now(), kg, sets: sets, reps: reps));
+    list.add(ExerciseWeightEntry(at ?? DateTime.now(), kg,
+        sets: sets, reps: reps, seconds: seconds));
     if (list.length > 20) list.removeRange(0, list.length - 20);
     notifyListeners();
     await _persistExerciseWeights();
@@ -541,12 +610,13 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     required double kg,
     int? sets,
     int? reps,
+    int? seconds,
   }) async {
     final list = _exerciseWeights[exerciseName];
     if (list == null) return;
     final i = list.indexWhere((e) => e.date == date);
     if (i < 0) return;
-    list[i] = ExerciseWeightEntry(date, kg, sets: sets, reps: reps);
+    list[i] = ExerciseWeightEntry(date, kg, sets: sets, reps: reps, seconds: seconds);
     notifyListeners();
     await _persistExerciseWeights();
   }
@@ -572,8 +642,11 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   /// ejercicio y sugiere el próximo paso (sobrecarga progresiva). Devuelve
   /// null si todavía no hay suficiente historial.
   ExerciseSuggestion? suggestNextWeight(String exerciseName) {
-    final history = _exerciseWeights[exerciseName]; // cronológico
-    if (history == null || history.isEmpty) return null;
+    final all = _exerciseWeights[exerciseName]; // cronológico
+    if (all == null || all.isEmpty) return null;
+    // Sin carga: la progresión es por repeticiones o por tiempo.
+    if (!all.last.hasLoad) return _suggestWithoutLoad(all);
+    final history = all.where((e) => e.hasLoad).toList();
     if (history.length == 1) {
       return ExerciseSuggestion(
         'Registra una vez más para que te sugiera cuánto subir. 💪',
@@ -598,6 +671,88 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
 
   String _fmtKg(double kg) =>
       kg == kg.roundToDouble() ? kg.toInt().toString() : kg.toStringAsFixed(1);
+
+  ExerciseSuggestion? _suggestWithoutLoad(List<ExerciseWeightEntry> all) {
+    final last = all.last;
+    if (last.isTimed) {
+      final timed = all.where((e) => e.isTimed).toList();
+      final sec = last.seconds!;
+      if (timed.length < 2) {
+        return ExerciseSuggestion(
+            'Registra una vez más para ver cómo progresas. ⏱️', null);
+      }
+      final prev = timed[timed.length - 2].seconds!;
+      if (sec > prev) {
+        return ExerciseSuggestion(
+            'Subiste a ${formatSeconds(sec)}. Repite ese tiempo una vez más antes de subir.',
+            null);
+      }
+      final step = sec >= 300 ? 60 : (sec >= 60 ? 10 : 5);
+      return ExerciseSuggestion(
+          'Llevas ${formatSeconds(sec)}. Prueba con ${formatSeconds(sec + step)} la próxima vez. 📈',
+          null);
+    }
+    if (last.reps != null) {
+      final repsOnly = all.where((e) => !e.hasLoad && e.reps != null).toList();
+      if (repsOnly.length < 2) {
+        return ExerciseSuggestion(
+            'Registra una vez más para ver cómo progresas. 💪', null);
+      }
+      final r = last.reps!;
+      final prev = repsOnly[repsOnly.length - 2].reps!;
+      if (r > prev) {
+        return ExerciseSuggestion(
+            'Subiste a $r repeticiones. Consolida antes de agregar más.', null);
+      }
+      return ExerciseSuggestion(
+          'Llevas $r repeticiones. Prueba con ${r + 2} la próxima vez. 📈', null);
+    }
+    return null;
+  }
+
+  /// Pasa lo registrado en una sesión terminada al historial de progreso de
+  /// cada ejercicio ("Tu progreso"): con carga guarda la serie más pesada;
+  /// sin carga, las repeticiones máximas; por tiempo, el tiempo máximo.
+  Future<void> recordSessionProgress(WorkoutSession session) async {
+    var changed = false;
+    final at = session.finishedAt ?? DateTime.now();
+    for (final ex in session.exercises) {
+      final done = ex.series.where((s) => s.status == SeriesStatus.done).toList();
+      if (done.isEmpty) continue;
+      final list = _exerciseWeights.putIfAbsent(ex.exerciseName, () => []);
+      // Evita duplicar si ya se registró esta sesión.
+      if (list.any((e) => e.date == at)) continue;
+      ExerciseWeightEntry entry;
+      switch (ex.trackingType) {
+        case TrackingType.duration:
+          final secs = done.map((s) => s.durationSec ?? 0).fold<int>(0, (a, b) => max(a, b));
+          if (secs <= 0) continue;
+          entry = ExerciseWeightEntry(at, 0, sets: done.length, seconds: secs);
+        case TrackingType.repsAndLoad:
+          final loaded = done.where((s) => (s.loadKg ?? 0) > 0).toList();
+          if (loaded.isNotEmpty) {
+            loaded.sort((a, b) => b.loadKg!.compareTo(a.loadKg!));
+            final top = loaded.first;
+            entry = ExerciseWeightEntry(at, top.loadKg!,
+                sets: done.length, reps: top.reps);
+            break;
+          }
+          final reps = done.map((s) => s.reps ?? 0).fold<int>(0, (a, b) => max(a, b));
+          if (reps <= 0) continue;
+          entry = ExerciseWeightEntry(at, 0, sets: done.length, reps: reps);
+        case TrackingType.reps:
+          final reps = done.map((s) => s.reps ?? 0).fold<int>(0, (a, b) => max(a, b));
+          if (reps <= 0) continue;
+          entry = ExerciseWeightEntry(at, 0, sets: done.length, reps: reps);
+      }
+      list.add(entry);
+      if (list.length > 20) list.removeRange(0, list.length - 20);
+      changed = true;
+    }
+    if (!changed) return;
+    notifyListeners();
+    await _persistExerciseWeights();
+  }
 
   // ── Recordatorios ────────────────────────────────────────────────────────
   Future<void> _updateReminders({bool cancelOnly = false}) {
@@ -653,11 +808,66 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     if (epoch == _epoch) await _updateReminders();
   }
 
-  // ── Plan semanal (IA) ────────────────────────────────────────────────────
+  // ── Plan semanal ─────────────────────────────────────────────────────────
   Future<void> saveWeekPlan(WeekPlan plan) async {
     _weekPlan = plan;
     notifyListeners();
     await _prefs((p) => p.setString(_kWeekPlan, plan.toJson()));
+  }
+
+  /// Reemplaza la rutina de un día del plan (0 = lunes). null = descanso.
+  Future<void> updatePlanDay(int dayIndex, Workout? workout) async {
+    final plan = _weekPlan;
+    if (plan == null || dayIndex < 0 || dayIndex >= plan.days.length) return;
+    final day = plan.days[dayIndex];
+    final updated = workout == null
+        ? DayPlan(day.day, 'Descanso',
+            'Camina 20-30 min o estira suave. Recuperarte también es entrenar.',
+            day.mealTip)
+        : day.withWorkout(workout);
+    final next = plan.copyWithDay(dayIndex, updated);
+    await saveWeekPlan(WeekPlan(
+      next.generatedAt,
+      next.days,
+      version: next.version,
+      trainingDays: [
+        for (var i = 0; i < next.days.length; i++)
+          if (!next.days[i].isRest) i,
+      ],
+      minutes: next.minutes,
+      accessIndex: next.accessIndex,
+      signature: next.signature,
+    ));
+  }
+
+  // ── Rutinas propias ──────────────────────────────────────────────────────
+  Future<void> _persistCustomWorkouts() => _prefs((p) => p.setStringList(
+        _kCustomWorkouts,
+        _customWorkouts.map((w) => jsonEncode(w.toMap())).toList(),
+      ));
+
+  /// Crea o actualiza una rutina propia (id con prefijo `custom_`).
+  Future<void> saveCustomWorkout(Workout workout) async {
+    if (!workout.isCustom) {
+      throw ArgumentError('Las rutinas propias deben tener id custom_.');
+    }
+    if (workout.exercises.isEmpty) {
+      throw ArgumentError('La rutina necesita al menos un ejercicio.');
+    }
+    final trimmed = workout.exercises.length > Workout.maxExercises
+        ? workout.copyWith(
+            exercises: workout.exercises.sublist(0, Workout.maxExercises))
+        : workout;
+    _customWorkouts.removeWhere((w) => w.id == trimmed.id);
+    _customWorkouts.insert(0, trimmed);
+    notifyListeners();
+    await _persistCustomWorkouts();
+  }
+
+  Future<void> deleteCustomWorkout(String id) async {
+    _customWorkouts.removeWhere((w) => w.id == id);
+    notifyListeners();
+    await _persistCustomWorkouts();
   }
 
   Future<String?> register(String name, String email, String password) async {
@@ -730,6 +940,37 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> saveProfile(Profile profile) async {
     await _saveRemoteProfile(profile, onboarded: _onboarded);
+    await _refreshWeekPlanIfOutdated();
+  }
+
+  /// Si el perfil cambió (días por semana, objetivo, nivel, gimnasio o
+  /// condiciones), regenera el plan para que coincida, conservando la
+  /// duración y los días elegidos cuando la cantidad no cambió.
+  Future<void> _refreshWeekPlanIfOutdated() async {
+    final plan = _weekPlan;
+    if (plan == null || !WeekPlanner.isOutdated(plan, _profile)) return;
+    final keepDays = !plan.isLegacy &&
+        plan.trainingDays.length == _profile.daysPerWeek;
+    final next = WeekPlanner.build(
+      _profile,
+      trainingDays: keepDays ? plan.trainingDays : null,
+      minutes: plan.isLegacy ? null : plan.minutes,
+    );
+    try {
+      await saveWeekPlan(next);
+    } catch (_) {}
+  }
+
+  /// Actualiza los días de entreno por semana. Se aplica en memoria de
+  /// inmediato (para que el plan semanal y el perfil coincidan aunque no haya
+  /// red) y luego se sincroniza; si la sincronización falla queda pendiente.
+  Future<void> setDaysPerWeek(int days) async {
+    final n = days.clamp(1, 7);
+    if (_profile.daysPerWeek == n) return;
+    final updated = _profile.copy()..daysPerWeek = n;
+    _profile = updated;
+    notifyListeners();
+    await _saveRemoteProfile(updated.copy(), onboarded: _onboarded);
   }
 
   void _applyCustomGoals(AccountPreferences p) {

@@ -1,12 +1,21 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'package:uuid/uuid.dart';
 
 import '../core/theme.dart';
 import '../models/exercise_log.dart';
 import '../models/workout.dart';
+import '../models/workout_session.dart';
+import '../data/exercise_library.dart';
+import 'exercise_picker_page.dart';
 import '../services/alarm_service.dart';
 import '../services/store.dart';
+import '../widgets/exercise_image.dart';
+import '../widgets/exercise_timer.dart';
+import 'routine_builder_page.dart';
 import 'workout_session_page.dart';
 
 /// Detalle de una rutina: lista de ejercicios y botón para marcarla completada.
@@ -15,12 +24,91 @@ class WorkoutDetailPage extends StatelessWidget {
   final String? assignmentId;
   final String? groupId;
 
+  /// Si la rutina viene del plan semanal, índice del día (0 = lunes).
+  final int? planDayIndex;
+
   const WorkoutDetailPage({
     super.key,
     required this.workout,
     this.assignmentId,
     this.groupId,
+    this.planDayIndex,
   });
+
+  /// Rutina vigente (puede haber sido editada mientras la página estaba abierta).
+  Workout _current(AppStore s) {
+    if (planDayIndex != null) {
+      final days = s.weekPlan?.days;
+      if (days != null && planDayIndex! < days.length) {
+        final w = days[planDayIndex!].workout;
+        if (w != null) return w;
+      }
+    }
+    return s.findWorkout(workout.id) ?? workout;
+  }
+
+  Future<void> _edit(BuildContext context, Workout workout) async {
+    final s = AppStore.instance;
+    final edited = await Navigator.of(context).push<Workout>(
+      MaterialPageRoute(builder: (_) => RoutineBuilderPage(initial: workout)),
+    );
+    if (edited == null || !context.mounted) return;
+    if (planDayIndex != null) {
+      await s.updatePlanDay(planDayIndex!, edited);
+    } else {
+      await s.saveCustomWorkout(edited);
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Rutina actualizada.')));
+    }
+  }
+
+  /// Copia una rutina del catálogo/plan a "Mis rutinas" para modificarla.
+  Future<void> _personalize(BuildContext context, Workout workout) async {
+    final copy = workout.copyWith(
+      id: '${Workout.customPrefix}${const Uuid().v4()}',
+      title: workout.title,
+    );
+    final edited = await Navigator.of(context).push<Workout>(
+      MaterialPageRoute(
+        builder: (_) => RoutineBuilderPage(
+          initial: copy,
+          heading: 'Personalizar rutina',
+          saveLabel: 'Guardar en mis rutinas',
+        ),
+      ),
+    );
+    if (edited == null || !context.mounted) return;
+    await AppStore.instance.saveCustomWorkout(edited);
+    if (!context.mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => WorkoutDetailPage(workout: edited)),
+    );
+  }
+
+  Future<void> _delete(BuildContext context, Workout workout) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Eliminar rutina?'),
+        content: Text('"${workout.title}" se borrará de tus rutinas. '
+            'Tu historial de sesiones se mantiene.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar')),
+          TextButton(
+              style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Eliminar')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await AppStore.instance.deleteCustomWorkout(workout.id);
+    if (context.mounted) Navigator.of(context).pop();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -28,9 +116,32 @@ class WorkoutDetailPage extends StatelessWidget {
       listenable: AppStore.instance,
       builder: (context, _) {
         final s = AppStore.instance;
+        final workout = _current(s);
         final done = s.isWorkoutDoneToday(workout.id);
+        final editable = workout.isCustom || planDayIndex != null;
         return Scaffold(
-          appBar: AppBar(),
+          appBar: AppBar(
+            actions: [
+              if (editable)
+                IconButton(
+                  tooltip: 'Editar rutina',
+                  icon: const Icon(Icons.edit_rounded),
+                  onPressed: () => _edit(context, workout),
+                ),
+              if (!workout.isCustom && assignmentId == null)
+                IconButton(
+                  tooltip: 'Copiar a mis rutinas y personalizar',
+                  icon: const Icon(Icons.copy_all_rounded),
+                  onPressed: () => _personalize(context, workout),
+                ),
+              if (workout.isCustom)
+                IconButton(
+                  tooltip: 'Eliminar rutina',
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  onPressed: () => _delete(context, workout),
+                ),
+            ],
+          ),
           body: SafeArea(
             top: false,
             child: ListView(
@@ -135,12 +246,15 @@ class WorkoutDetailPage extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: AppColors.muted),
           const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: AppColors.ink,
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.ink,
+              ),
             ),
           ),
         ],
@@ -164,15 +278,7 @@ class WorkoutDetailPage extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(11),
-                child: Image.asset(
-                  'assets/exercises/${e.pose}.png',
-                  width: 54,
-                  height: 54,
-                  fit: BoxFit.cover,
-                ),
-              ),
+              ExerciseImage(pose: e.pose, width: 64, height: 54, radius: 11),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -251,11 +357,6 @@ class WorkoutDetailPage extends StatelessWidget {
   }
 
   void _showHowTo(BuildContext context, Exercise e) {
-    final s = AppStore.instance;
-    final ctrl = TextEditingController();
-    final setsCtrl = TextEditingController();
-    final repsCtrl = TextEditingController();
-    ExerciseWeightEntry? editing;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -265,8 +366,6 @@ class WorkoutDetailPage extends StatelessWidget {
       ),
       builder: (sheetCtx) => StatefulBuilder(
         builder: (sheetCtx, setSheet) {
-          final history = s.exerciseWeightHistory(e.name);
-          final suggestion = s.suggestNextWeight(e.name);
           return Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
@@ -288,13 +387,12 @@ class WorkoutDetailPage extends StatelessWidget {
                           borderRadius: BorderRadius.circular(3),
                         ),
                       ),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(20),
-                        child: Image.asset(
-                          'assets/exercises/${e.pose}.png',
-                          width: 220,
-                          height: 220,
-                          fit: BoxFit.cover,
+                      AspectRatio(
+                        aspectRatio: 3 / 2,
+                        child: ExerciseImage(
+                          pose: e.pose,
+                          animate: true,
+                          radius: 20,
                         ),
                       ),
                       const SizedBox(height: 18),
@@ -347,325 +445,11 @@ class WorkoutDetailPage extends StatelessWidget {
                           ),
                         ),
                       ],
+                      _Alternatives(exercise: e),
                       const SizedBox(height: 16),
                       _RestTimer(seconds: e.restSeconds),
                       const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceAlt,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.show_chart_rounded,
-                                  size: 16,
-                                  color: AppColors.brand,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Tu progreso',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.ink,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            if (history.isEmpty)
-                              Text(
-                                'Aún no registras peso en este ejercicio.',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: AppColors.muted,
-                                ),
-                              )
-                            else
-                              ...history.take(3).map((h) {
-                                final i = history.indexOf(h);
-                                final prev = i + 1 < history.length
-                                    ? history[i + 1]
-                                    : null;
-                                final diff = prev == null
-                                    ? null
-                                    : h.kg - prev.kg;
-                                final setsReps =
-                                    (h.sets != null && h.reps != null)
-                                    ? ' · ${h.sets}x${h.reps}'
-                                    : '';
-                                final isEditing = editing?.date == h.date;
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Row(
-                                    children: [
-                                      Text(
-                                        '${h.kg.toStringAsFixed(1)} kg$setsReps',
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.ink,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        _fmtDate(h.date),
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: AppColors.faint,
-                                        ),
-                                      ),
-                                      if (diff != null && diff != 0) ...[
-                                        const SizedBox(width: 8),
-                                        Icon(
-                                          diff > 0
-                                              ? Icons.arrow_upward_rounded
-                                              : Icons.arrow_downward_rounded,
-                                          size: 13,
-                                          color: diff > 0
-                                              ? AppColors.success
-                                              : AppColors.danger,
-                                        ),
-                                        Text(
-                                          '${diff.abs().toStringAsFixed(1)} kg',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: diff > 0
-                                                ? AppColors.success
-                                                : AppColors.danger,
-                                          ),
-                                        ),
-                                      ],
-                                      const Spacer(),
-                                      InkWell(
-                                        borderRadius: BorderRadius.circular(20),
-                                        onTap: () {
-                                          editing = h;
-                                          ctrl.text =
-                                              h.kg == h.kg.roundToDouble()
-                                              ? h.kg.toInt().toString()
-                                              : h.kg.toStringAsFixed(1);
-                                          setsCtrl.text =
-                                              h.sets?.toString() ?? '';
-                                          repsCtrl.text =
-                                              h.reps?.toString() ?? '';
-                                          setSheet(() {});
-                                        },
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(4),
-                                          child: Icon(
-                                            Icons.edit_outlined,
-                                            size: 14,
-                                            color: isEditing
-                                                ? AppColors.brand
-                                                : AppColors.muted,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      InkWell(
-                                        borderRadius: BorderRadius.circular(20),
-                                        onTap: () {
-                                          s.deleteExerciseEntry(e.name, h.date);
-                                          if (isEditing) {
-                                            editing = null;
-                                            ctrl.clear();
-                                            setsCtrl.clear();
-                                            repsCtrl.clear();
-                                          }
-                                          setSheet(() {});
-                                        },
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(4),
-                                          child: Icon(
-                                            Icons.delete_outline_rounded,
-                                            size: 14,
-                                            color: AppColors.danger,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }),
-                            if (suggestion != null) ...[
-                              const SizedBox(height: 10),
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: AppColors.brandSoft,
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Text(
-                                      '🤖',
-                                      style: TextStyle(fontSize: 16),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        suggestion.message,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.brandDark,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                    if (suggestion.kg != null)
-                                      TextButton(
-                                        onPressed: () {
-                                          ctrl.text = suggestion.kg!
-                                              .toStringAsFixed(
-                                                suggestion.kg! ==
-                                                        suggestion.kg!
-                                                            .roundToDouble()
-                                                    ? 0
-                                                    : 1,
-                                              );
-                                        },
-                                        style: TextButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                          ),
-                                          minimumSize: Size.zero,
-                                        ),
-                                        child: const Text(
-                                          'Usar',
-                                          style: TextStyle(fontSize: 12),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(
-                                  flex: 2,
-                                  child: TextField(
-                                    controller: ctrl,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                    decoration: const InputDecoration(
-                                      hintText: 'Peso (kg)',
-                                      isDense: true,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: TextField(
-                                    controller: setsCtrl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      hintText: 'Series',
-                                      isDense: true,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: TextField(
-                                    controller: repsCtrl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      hintText: 'Reps',
-                                      isDense: true,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (editing != null) ...[
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Icon(
-                                    Icons.edit_outlined,
-                                    size: 13,
-                                    color: AppColors.brand,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'Editando el registro de ${_fmtDate(editing!.date)}',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: AppColors.brand,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  InkWell(
-                                    onTap: () {
-                                      editing = null;
-                                      ctrl.clear();
-                                      setsCtrl.clear();
-                                      repsCtrl.clear();
-                                      setSheet(() {});
-                                    },
-                                    child: Text(
-                                      'Cancelar',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: AppColors.muted,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                            const SizedBox(height: 10),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton(
-                                onPressed: () {
-                                  final kg = double.tryParse(
-                                    ctrl.text.replaceAll(',', '.'),
-                                  );
-                                  if (kg == null || kg <= 0) return;
-                                  final sets = int.tryParse(setsCtrl.text);
-                                  final reps = int.tryParse(repsCtrl.text);
-                                  if (editing != null) {
-                                    s.updateExerciseEntry(
-                                      e.name,
-                                      editing!.date,
-                                      kg: kg,
-                                      sets: sets,
-                                      reps: reps,
-                                    );
-                                    editing = null;
-                                  } else {
-                                    s.logExerciseWeight(
-                                      e.name,
-                                      kg,
-                                      sets: sets,
-                                      reps: reps,
-                                    );
-                                  }
-                                  ctrl.clear();
-                                  setsCtrl.clear();
-                                  repsCtrl.clear();
-                                  setSheet(() {});
-                                  FocusScope.of(sheetCtx).unfocus();
-                                },
-                                child: Text(
-                                  editing != null ? 'Actualizar' : 'Guardar',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      _ProgressLogger(exercise: e),
                     ],
                   ),
                 ),
@@ -677,16 +461,407 @@ class WorkoutDetailPage extends StatelessWidget {
     );
   }
 
-  String _fmtDate(DateTime d) {
-    final now = DateTime.now();
-    final diff = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).difference(DateTime(d.year, d.month, d.day)).inDays;
-    if (diff == 0) return 'Hoy';
-    if (diff == 1) return 'Ayer';
-    return '${d.day}/${d.month}';
+}
+
+String _fmtDate(DateTime d) {
+  final now = DateTime.now();
+  final diff = DateTime(now.year, now.month, now.day)
+      .difference(DateTime(d.year, d.month, d.day))
+      .inDays;
+  if (diff == 0) return 'Hoy';
+  if (diff == 1) return 'Ayer';
+  return '${d.day}/${d.month}';
+}
+
+// ── "Tu progreso": registro rápido según el tipo de ejercicio ───────────────
+
+/// Registro de progreso de un ejercicio, adaptado a su tipo:
+/// - Con carga: peso + series + reps.
+/// - Peso corporal: series + reps (sin peso).
+/// - Por tiempo (cardio, plancha): cronómetro + series + tiempo (sin peso).
+class _ProgressLogger extends StatefulWidget {
+  final Exercise exercise;
+  const _ProgressLogger({required this.exercise});
+
+  @override
+  State<_ProgressLogger> createState() => _ProgressLoggerState();
+}
+
+class _ProgressLoggerState extends State<_ProgressLogger> {
+  final _kg = TextEditingController();
+  final _sets = TextEditingController();
+  final _reps = TextEditingController();
+  final _secs = TextEditingController();
+  ExerciseWeightEntry? _editing;
+  String? _error;
+  bool _saved = false;
+
+  TrackingType get _type => widget.exercise.trackingType;
+  String get _name => widget.exercise.name;
+
+  @override
+  void dispose() {
+    _kg.dispose();
+    _sets.dispose();
+    _reps.dispose();
+    _secs.dispose();
+    super.dispose();
+  }
+
+  void _clear() {
+    _kg.clear();
+    _sets.clear();
+    _reps.clear();
+    _secs.clear();
+    _editing = null;
+  }
+
+  void _startEdit(ExerciseWeightEntry h) {
+    setState(() {
+      _editing = h;
+      _error = null;
+      _kg.text = h.kg <= 0
+          ? ''
+          : h.kg == h.kg.roundToDouble()
+              ? h.kg.toInt().toString()
+              : h.kg.toStringAsFixed(1);
+      _sets.text = h.sets?.toString() ?? '';
+      _reps.text = h.reps?.toString() ?? '';
+      _secs.text = h.seconds?.toString() ?? '';
+    });
+  }
+
+  Future<void> _save() async {
+    final s = AppStore.instance;
+    final kgTxt = _kg.text.trim().replaceAll(',', '.');
+    final kg = kgTxt.isEmpty ? 0.0 : double.tryParse(kgTxt);
+    final sets = int.tryParse(_sets.text.trim());
+    final reps = int.tryParse(_reps.text.trim());
+    final secs = int.tryParse(_secs.text.trim());
+
+    String? error;
+    switch (_type) {
+      case TrackingType.repsAndLoad:
+        if (kg == null || kg < 0) {
+          error = 'El peso debe ser un número.';
+        } else if (kg == 0 && (reps == null || reps <= 0)) {
+          error = 'Escribe el peso o al menos las repeticiones.';
+        }
+      case TrackingType.reps:
+        if (reps == null || reps <= 0) error = 'Escribe cuántas repeticiones hiciste.';
+      case TrackingType.duration:
+        if (secs == null || secs <= 0) {
+          error = 'Usa el cronómetro o escribe los segundos.';
+        }
+    }
+    if (error != null) {
+      setState(() {
+        _error = error;
+        _saved = false;
+      });
+      return;
+    }
+
+    final useKg = _type == TrackingType.repsAndLoad ? kg! : 0.0;
+    final useReps = _type == TrackingType.duration ? null : reps;
+    final useSecs = _type == TrackingType.duration ? secs : null;
+    try {
+      if (_editing != null) {
+        await s.updateExerciseEntry(_name, _editing!.date,
+            kg: useKg, sets: sets, reps: useReps, seconds: useSecs);
+      } else {
+        await s.logExerciseWeight(_name, useKg,
+            sets: sets, reps: useReps, seconds: useSecs);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'No se pudo guardar. Intenta de nuevo.');
+      }
+      return;
+    }
+    if (!mounted) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _clear();
+      _error = null;
+      _saved = true;
+    });
+  }
+
+  String get _emptyText => switch (_type) {
+        TrackingType.repsAndLoad =>
+          'Aún no registras este ejercicio. Anota peso, series y repeticiones.',
+        TrackingType.reps => 'Aún no registras este ejercicio. Anota series y repeticiones.',
+        TrackingType.duration =>
+          'Aún no registras este ejercicio. Usa el cronómetro o anota tu tiempo.',
+      };
+
+  Widget _field(TextEditingController c, String hint, {bool decimal = false}) =>
+      TextField(
+        controller: c,
+        onChanged: (_) {
+          if (_error != null || _saved) {
+            setState(() {
+              _error = null;
+              _saved = false;
+            });
+          }
+        },
+        keyboardType: decimal
+            ? const TextInputType.numberWithOptions(decimal: true)
+            : TextInputType.number,
+        inputFormatters: decimal
+            ? [FilteringTextInputFormatter.allow(RegExp(r'[\d,.]'))]
+            : [FilteringTextInputFormatter.digitsOnly],
+        decoration: InputDecoration(
+          hintText: hint,
+          isDense: true,
+          hintStyle: TextStyle(fontSize: 14, color: AppColors.faint),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: AppStore.instance,
+      builder: (context, _) {
+        final s = AppStore.instance;
+        final history = s.exerciseWeightHistory(_name);
+        final suggestion = s.suggestNextWeight(_name);
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.show_chart_rounded, size: 16, color: AppColors.brand),
+                  const SizedBox(width: 6),
+                  Text('Tu progreso',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.ink)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (history.isEmpty)
+                Text(_emptyText,
+                    style: TextStyle(fontSize: 12.5, color: AppColors.muted))
+              else
+                ...history.take(3).toList().asMap().entries.map((entry) {
+                  final i = entry.key;
+                  final h = entry.value;
+                  final prev = i + 1 < history.length ? history[i + 1] : null;
+                  double? diff;
+                  String unit = 'kg';
+                  if (prev != null && h.hasLoad && prev.hasLoad) {
+                    diff = h.kg - prev.kg;
+                  } else if (prev != null && h.isTimed && prev.isTimed) {
+                    diff = (h.seconds! - prev.seconds!).toDouble();
+                    unit = 's';
+                  } else if (prev != null && !h.hasLoad && !prev.hasLoad &&
+                      h.reps != null && prev.reps != null) {
+                    diff = (h.reps! - prev.reps!).toDouble();
+                    unit = 'reps';
+                  }
+                  final isEditing = _editing?.date == h.date;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(h.label,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.ink)),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(_fmtDate(h.date),
+                            style: TextStyle(fontSize: 11.5, color: AppColors.faint)),
+                        if (diff != null && diff != 0) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                              diff > 0
+                                  ? Icons.arrow_upward_rounded
+                                  : Icons.arrow_downward_rounded,
+                              size: 13,
+                              color: diff > 0 ? AppColors.success : AppColors.danger),
+                          Text(
+                              '${unit == 'kg' ? diff.abs().toStringAsFixed(1) : diff.abs().toInt()} $unit',
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: diff > 0 ? AppColors.success : AppColors.danger)),
+                        ],
+                        const Spacer(),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () => _startEdit(h),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(Icons.edit_outlined,
+                                size: 14,
+                                color: isEditing ? AppColors.brand : AppColors.muted),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () {
+                            s.deleteExerciseEntry(_name, h.date);
+                            if (isEditing) setState(_clear);
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(Icons.delete_outline_rounded,
+                                size: 14, color: AppColors.danger),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              if (suggestion != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.brandSoft,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Text('🤖', style: TextStyle(fontSize: 16)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(suggestion.message,
+                            style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.brandDark,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                      if (suggestion.kg != null && _type == TrackingType.repsAndLoad)
+                        TextButton(
+                          onPressed: () => _kg.text = suggestion.kg!.toStringAsFixed(
+                              suggestion.kg! == suggestion.kg!.roundToDouble() ? 0 : 1),
+                          style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              minimumSize: Size.zero),
+                          child: const Text('Usar', style: TextStyle(fontSize: 12)),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              if (_type == TrackingType.duration && _editing == null) ...[
+                Center(
+                  child: ExerciseTimer(
+                    targetSeconds: parseTargetSeconds(widget.exercise.sets),
+                    saveLabel: 'Usar tiempo',
+                    onSave: (sec) => setState(() {
+                      _secs.text = '$sec';
+                      if (_sets.text.isEmpty) _sets.text = '1';
+                      _error = null;
+                      _saved = false;
+                    }),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              Row(
+                children: switch (_type) {
+                  TrackingType.repsAndLoad => [
+                      Expanded(flex: 4, child: _field(_kg, 'Peso (kg)', decimal: true)),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 3, child: _field(_sets, 'Series')),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 3, child: _field(_reps, 'Reps')),
+                    ],
+                  TrackingType.reps => [
+                      Expanded(child: _field(_sets, 'Series')),
+                      const SizedBox(width: 8),
+                      Expanded(child: _field(_reps, 'Repeticiones')),
+                    ],
+                  TrackingType.duration => [
+                      Expanded(child: _field(_sets, 'Series')),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 2, child: _field(_secs, 'Tiempo (seg)')),
+                    ],
+                },
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.error_outline_rounded,
+                        size: 14, color: AppColors.danger),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(_error!,
+                          style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.danger,
+                              fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
+              ],
+              if (_saved) ...[
+                const SizedBox(height: 8),
+                const Row(
+                  children: [
+                    Icon(Icons.check_circle_rounded, size: 14, color: AppColors.success),
+                    SizedBox(width: 4),
+                    Text('¡Guardado!',
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.success,
+                            fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              ],
+              if (_editing != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(Icons.edit_outlined, size: 13, color: AppColors.brand),
+                    const SizedBox(width: 4),
+                    Text('Editando el registro de ${_fmtDate(_editing!.date)}',
+                        style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.brand,
+                            fontWeight: FontWeight.w600)),
+                    const Spacer(),
+                    InkWell(
+                      onTap: () => setState(_clear),
+                      child: Text('Cancelar',
+                          style: TextStyle(fontSize: 11.5, color: AppColors.muted)),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _save,
+                  child: Text(_editing != null ? 'Actualizar' : 'Guardar'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -817,7 +992,7 @@ class _RestTimerState extends State<_RestTimer> {
   @override
   void dispose() {
     _timer?.cancel();
-    AlarmService.instance.stopAlarm();
+    if (AlarmService.instance.isPlaying) AlarmService.instance.stopAlarm();
     super.dispose();
   }
 
@@ -917,6 +1092,84 @@ class _RestTimerState extends State<_RestTimer> {
             constraints: const BoxConstraints(),
             tooltip: _running ? 'Pausar' : 'Iniciar descanso',
           ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Alternativas (máquina o mancuernas ocupadas) ────────────────────────────
+
+/// Muestra ejercicios para el mismo músculo, priorizando otro equipamiento.
+class _Alternatives extends StatelessWidget {
+  final Exercise exercise;
+  const _Alternatives({required this.exercise});
+
+  @override
+  Widget build(BuildContext context) {
+    final def = ExerciseLibrary.resolve(exercise.pose);
+    if (def == null) return const SizedBox.shrink();
+    final alts = ExerciseLibrary.alternativesFor(def)
+      ..sort((a, b) => (a.equipment != def.equipment ? 0 : 1)
+          .compareTo(b.equipment != def.equipment ? 0 : 1));
+    if (alts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.swap_horiz_rounded, size: 16, color: AppColors.brand),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('¿Ocupado? Alternativas para ${def.primary.label.toLowerCase()}',
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 112,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: alts.length.clamp(0, 6),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final a = alts[i];
+                return InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => showExerciseInfo(context, a),
+                  child: SizedBox(
+                    width: 112,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ExerciseImage(pose: a.id, width: 112, height: 66, radius: 10),
+                        const SizedBox(height: 4),
+                        Text(a.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.ink)),
+                        Text(a.equipment.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Text('Durante el entrenamiento usa "¿Ocupado? Cambiar ejercicio".',
+              style: TextStyle(fontSize: 11, color: AppColors.faint)),
         ],
       ),
     );

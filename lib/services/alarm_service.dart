@@ -34,6 +34,18 @@ class AlarmService {
     });
   }
 
+  /// Aviso corto (un sonido + vibración) para cuando termina un ejercicio por
+  /// tiempo. No queda sonando: no requiere que el usuario lo detenga.
+  Future<void> beep() async {
+    HapticFeedback.heavyImpact();
+    Timer(const Duration(milliseconds: 250), HapticFeedback.heavyImpact);
+    if (_isPlaying) return;
+    try {
+      await _player.setReleaseMode(ReleaseMode.stop);
+      await _player.play(AssetSource('audio/timer_alarm.wav'));
+    } catch (_) {}
+  }
+
   /// Detiene el sonido y la vibración de alarma.
   Future<void> stopAlarm() async {
     _isPlaying = false;

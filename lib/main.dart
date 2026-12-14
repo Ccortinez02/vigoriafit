@@ -98,14 +98,11 @@ void main() async {
       await DebugNetworkController.applyStartupFlags();
       await DebugNetworkController.start();
     }
-    await initializeDateFormatting('es', null);
-    // En modo emulador no se solicitan permisos de notificaciones para no
-    // bloquear la UI con el diálogo del sistema durante pruebas automatizadas.
-    if (!_useEmulator) await Notifications.init();
-    // En modo emulador (pruebas de integración), el singleton AppStore
-    // no se inicializa: cada test gestiona su propio estado para evitar
-    // que las operaciones de fondo del singleton interfieran con las pruebas.
-    if (!_useEmulator) await AppStore.instance.load();
+    await Future.wait([
+      initializeDateFormatting('es', null),
+      if (!_useEmulator) Notifications.init(),
+      if (!_useEmulator) AppStore.instance.load(),
+    ]);
   } catch (e, st) {
     startupError = e;
     startupStack = st;

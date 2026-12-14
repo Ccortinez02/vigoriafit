@@ -19,3 +19,7 @@ La instalación, el modelo de datos, las pruebas y los pendientes del entorno es
 5. Con un Android conectado o emulador iniciado, ejecutar `flutter run`.
 
 La app utiliza Firebase Authentication para las cuentas y Firestore para perfiles y grupos. El proyecto configurado es **vigoria-fe224**. El acceso remoto, los proveedores habilitados y las reglas desplegadas deben comprobarse según la guía antes de considerar operativa la integración. Los registros diarios continúan siendo locales, separados por UID.
+
+## Créditos
+
+Las fotos de ejercicios (`assets/exercises/photos/`) provienen de [free-exercise-db](https://github.com/yuhonas/free-exercise-db), publicado bajo The Unlicense (dominio público). Fueron redimensionadas a 480 px.

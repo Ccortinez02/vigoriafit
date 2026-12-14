@@ -8,6 +8,9 @@ import '../models/workout.dart';
 import '../services/store.dart';
 import '../services/trainer_service.dart';
 import 'places_page.dart';
+import 'routine_builder_page.dart';
+import 'routine_generator_page.dart';
+import 'week_plan_page.dart';
 import 'workout_detail_page.dart';
 import 'workout_history_page.dart';
 import 'workout_session_page.dart';
@@ -48,31 +51,39 @@ class _WorkoutTabState extends State<WorkoutTab> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
               children: [
-                Row(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text('Entrenamientos',
-                          style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.ink)),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.history_rounded),
-                      tooltip: 'Historial',
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const WorkoutHistoryPage())),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) =>
-                                  const PlacesPage(initialKind: PlaceKind.gym))),
-                      icon: const Icon(Icons.place_rounded, size: 16),
-                      label: const Text('Cerca'),
-                      style:
-                          TextButton.styleFrom(foregroundColor: AppColors.brand),
+                    Text('Entrenamientos',
+                        style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.ink)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        TextButton.icon(
+                          icon: const Icon(Icons.calendar_month_rounded, size: 18),
+                          label: const Text('Historial'),
+                          style: TextButton.styleFrom(
+                              foregroundColor: AppColors.ink,
+                              padding: const EdgeInsets.symmetric(horizontal: 8)),
+                          onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => const WorkoutHistoryPage())),
+                        ),
+                        const SizedBox(width: 4),
+                        TextButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      const PlacesPage(initialKind: PlaceKind.gym))),
+                          icon: const Icon(Icons.place_rounded, size: 16),
+                          label: const Text('Cerca'),
+                          style:
+                              TextButton.styleFrom(foregroundColor: AppColors.brand),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -83,8 +94,27 @@ class _WorkoutTabState extends State<WorkoutTab> {
                   _ActiveSessionBanner(session: activeSession),
                 ],
 
+                if (s.inGroup && !s.isTrainer) ...[
+                  const SizedBox(height: 14),
+                  _assignedBanner(context, s),
+                ],
+
+                // Plan de hoy (si existe un plan semanal vigente)
+                ..._todayPlan(context, s),
+
+                // Mis rutinas: crear con IA o a mano
+                const SizedBox(height: 16),
+                _myRoutines(context, s),
+
+                const SizedBox(height: 22),
+                Text('Rutinas sugeridas',
+                    style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.ink)),
+
                 // Filtros separados
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 _FilterBar(
                   profile: p,
                   selectedGoal: _goalFilter,
@@ -94,11 +124,6 @@ class _WorkoutTabState extends State<WorkoutTab> {
                   onLevelChanged: (l) => setState(() => _levelFilter = l),
                   onGymChanged: (g) => setState(() => _gymFilter = g),
                 ),
-
-                if (s.inGroup && !s.isTrainer) ...[
-                  const SizedBox(height: 14),
-                  _assignedBanner(context, s),
-                ],
                 const SizedBox(height: 12),
 
                 // Lista de rutinas
@@ -117,6 +142,156 @@ class _WorkoutTabState extends State<WorkoutTab> {
           ),
         );
       },
+    );
+  }
+
+  List<Widget> _todayPlan(BuildContext context, AppStore s) {
+    final plan = s.weekPlan;
+    final today = plan?.today;
+    if (plan == null || today == null) return const [];
+    final w = today.workout;
+    final idx = DateTime.now().weekday - 1;
+    return [
+      const SizedBox(height: 14),
+      InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => w == null
+                ? const WeekPlanPage()
+                : WorkoutDetailPage(workout: w, planDayIndex: idx))),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: w == null ? AppColors.mintSoft : AppColors.brandSoft,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(
+            children: [
+              Icon(w == null ? Icons.self_improvement_rounded : Icons.event_available_rounded,
+                  color: w == null ? AppColors.mint : AppColors.brand),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Hoy en tu plan semanal',
+                        style: TextStyle(fontSize: 11.5, color: AppColors.muted,
+                            fontWeight: FontWeight.w600)),
+                    Text(w == null ? 'Descanso' : w.title,
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800,
+                            color: AppColors.ink)),
+                    if (w != null)
+                      Text('${w.exercises.length} ejercicios · ~${w.minutes} min',
+                          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: AppColors.faint),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
+  Widget _myRoutines(BuildContext context, AppStore s) {
+    final mine = s.customWorkouts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Mis rutinas',
+            style: TextStyle(
+                fontSize: 17, fontWeight: FontWeight.w800, color: AppColors.ink)),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _actionCard(
+                icon: Icons.auto_awesome_rounded,
+                title: 'Crear con IA',
+                subtitle: 'Dile qué quieres entrenar',
+                filled: true,
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const RoutineGeneratorPage())),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _actionCard(
+                icon: Icons.playlist_add_rounded,
+                title: 'Armar a mano',
+                subtitle: 'Busca y elige ejercicios',
+                onTap: () async {
+                  final w = await Navigator.of(context).push<Workout>(
+                      MaterialPageRoute(builder: (_) => const RoutineBuilderPage()));
+                  if (w == null) return;
+                  await AppStore.instance.saveCustomWorkout(w);
+                  if (!context.mounted) return;
+                  Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => WorkoutDetailPage(workout: w)));
+                },
+              ),
+            ),
+          ],
+        ),
+        if (mine.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              'Aún no tienes rutinas propias. También puedes abrir una sugerida '
+              'y tocar el ícono de copiar para personalizarla.',
+              style: TextStyle(fontSize: 12.5, color: AppColors.muted, height: 1.35),
+            ),
+          )
+        else ...[
+          const SizedBox(height: 12),
+          ...mine.map((w) => _card(context, w, s.isWorkoutDoneToday(w.id))),
+        ],
+      ],
+    );
+  }
+
+  Widget _actionCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    bool filled = false,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: filled
+              ? const LinearGradient(
+                  colors: [AppColors.brand, AppColors.brandDark],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight)
+              : null,
+          color: filled ? null : AppColors.surface,
+          borderRadius: BorderRadius.circular(18),
+          border: filled ? null : Border.all(color: AppColors.line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: filled ? Colors.white : AppColors.brand),
+            const SizedBox(height: 8),
+            Text(title,
+                style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: filled ? Colors.white : AppColors.ink)),
+            const SizedBox(height: 2),
+            Text(subtitle,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    color: filled ? Colors.white70 : AppColors.muted)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -177,7 +352,8 @@ class _WorkoutTabState extends State<WorkoutTab> {
   }
 
   Widget _card(BuildContext context, Workout w, bool done) {
-    final recommended = w.goal == AppStore.instance.profile.goal;
+    final recommended =
+        !w.isCustom && w.goal == AppStore.instance.profile.goal;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: InkWell(

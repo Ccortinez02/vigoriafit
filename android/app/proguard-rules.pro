@@ -19,3 +19,11 @@
 # ── Flutter plugin annotations ─────────────────────────────────────────────────
 # Required by Flutter's plugin registry mechanism.
 -keepattributes *Annotation*
+
+# ── Reglas extra de Gson / notificaciones (rama rutinas-ia) ───────────────────
+-keep class com.dexterous.** { *; }
+-keep class * extends com.google.gson.TypeAdapter
+-keep class * implements com.google.gson.TypeAdapterFactory
+-keep class * implements com.google.gson.JsonSerializer
+-keep class * implements com.google.gson.JsonDeserializer
+-dontwarn sun.misc.**

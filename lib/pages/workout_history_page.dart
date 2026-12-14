@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../core/theme.dart';
+import '../widgets/exercise_image.dart';
 import '../models/workout_session.dart';
 import '../services/store.dart';
 import '../services/workout_session_service.dart';
@@ -49,14 +50,33 @@ class _WorkoutHistoryPageState extends State<WorkoutHistoryPage> {
   DateTimeRange? _customRange;
   bool _loading = false;
 
+  /// Día elegido en el calendario (filtra la lista a ese día).
+  DateTime? _selectedDay;
+  DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+
   WorkoutSessionService get _svc => AppStore.instance.sessions;
 
-  List<WorkoutSession> get _filtered {
-    var list = _svc.history
-        .where((s) => s.status == WorkoutStatus.finished)
-        .toList();
+  List<WorkoutSession> get _finished =>
+      _svc.history.where((s) => s.status == WorkoutStatus.finished).toList();
 
-    if (_period == HistoryPeriod.custom && _customRange != null) {
+  static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// Sesiones terminadas por día (para marcar el calendario).
+  Map<DateTime, int> get _countsByDay {
+    final counts = <DateTime, int>{};
+    for (final s in _finished) {
+      final d = _day(s.startedAt);
+      counts[d] = (counts[d] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  List<WorkoutSession> get _filtered {
+    var list = _finished;
+
+    if (_selectedDay != null) {
+      list = list.where((s) => _day(s.startedAt) == _selectedDay).toList();
+    } else if (_period == HistoryPeriod.custom && _customRange != null) {
       final start = DateTime(_customRange!.start.year,
           _customRange!.start.month, _customRange!.start.day);
       final end = DateTime(_customRange!.end.year, _customRange!.end.month,
@@ -130,52 +150,269 @@ class _WorkoutHistoryPageState extends State<WorkoutHistoryPage> {
                 ),
             ],
           ),
-          body: Column(
+          body: ListView(
+            padding: const EdgeInsets.only(bottom: 32),
             children: [
-              _PeriodFilter(
-                selected: _period,
-                customRange: _customRange,
-                onChanged: (p) {
-                  if (p == HistoryPeriod.custom) {
-                    _pickCustomRange();
-                  } else {
-                    setState(() {
-                      _period = p;
-                      _customRange = null;
-                    });
-                  }
-                },
+              _MonthCalendar(
+                month: _month,
+                selected: _selectedDay,
+                countsByDay: _countsByDay,
+                onMonthChanged: (m) => setState(() => _month = m),
+                onDayTap: (d) => setState(
+                    () => _selectedDay = _selectedDay == d ? null : d),
               ),
-              Expanded(
-                child: sessions.isEmpty
-                    ? _EmptyState(period: _period)
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-                        itemCount: sessions.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (ctx, i) => _SessionCard(
-                          session: sessions[i],
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => WorkoutSessionDetailPage(
-                                  session: sessions[i]),
-                            ),
-                          ),
-                          onRetrySync: sessions[i].syncState ==
-                                  SessionSyncState.failed
-                              ? () => _svc.retrySync(
-                                    sessions[i].id,
-                                    AppStore.instance.currentPrefs!,
-                                    FirebaseFirestore.instance,
-                                  )
-                              : null,
+              if (_selectedDay != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 12, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _capitalize(DateFormat("EEEE d 'de' MMMM", 'es')
+                              .format(_selectedDay!)),
+                          style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.ink),
                         ),
                       ),
-              ),
+                      TextButton(
+                        onPressed: () => setState(() => _selectedDay = null),
+                        child: const Text('Ver todo'),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                _PeriodFilter(
+                  selected: _period,
+                  customRange: _customRange,
+                  onChanged: (p) {
+                    if (p == HistoryPeriod.custom) {
+                      _pickCustomRange();
+                    } else {
+                      setState(() {
+                        _period = p;
+                        _customRange = null;
+                      });
+                    }
+                  },
+                ),
+              if (sessions.isEmpty)
+                _selectedDay != null
+                    ? Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Text('No entrenaste este día.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: AppColors.muted)),
+                      )
+                    : _EmptyState(period: _period)
+              else
+                ..._groupedByDay(sessions),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+extension on _WorkoutHistoryPageState {
+  /// Lista de sesiones con un encabezado por día ("Jueves 4 de diciembre").
+  List<Widget> _groupedByDay(List<WorkoutSession> sessions) {
+    final widgets = <Widget>[];
+    DateTime? current;
+    for (final s in sessions) {
+      final d = _WorkoutHistoryPageState._day(s.startedAt);
+      if (d != current && _selectedDay == null) {
+        current = d;
+        widgets.add(Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+          child: Text(
+            _capitalize(DateFormat("EEEE d 'de' MMMM", 'es').format(d)),
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: AppColors.muted),
+          ),
+        ));
+      }
+      widgets.add(Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
+        child: _SessionCard(
+          session: s,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => WorkoutSessionDetailPage(session: s),
+            ),
+          ),
+          onRetrySync: s.syncState == SessionSyncState.failed
+              ? () => _svc.retrySync(
+                    s.id,
+                    AppStore.instance.currentPrefs!,
+                    FirebaseFirestore.instance,
+                  )
+              : null,
+        ),
+      ));
+    }
+    return widgets;
+  }
+}
+
+String _capitalize(String s) =>
+    s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
+
+// ── Calendario mensual ───────────────────────────────────────────────────────
+
+/// Calendario del mes con los días entrenados marcados.
+class _MonthCalendar extends StatelessWidget {
+  final DateTime month;
+  final DateTime? selected;
+  final Map<DateTime, int> countsByDay;
+  final ValueChanged<DateTime> onMonthChanged;
+  final ValueChanged<DateTime> onDayTap;
+
+  const _MonthCalendar({
+    required this.month,
+    required this.selected,
+    required this.countsByDay,
+    required this.onMonthChanged,
+    required this.onDayTap,
+  });
+
+  static const _letters = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final first = DateTime(month.year, month.month, 1);
+    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final leading = first.weekday - 1; // lunes = 0
+    final trainedThisMonth = countsByDay.keys
+        .where((d) => d.year == month.year && d.month == month.month)
+        .length;
+    final isCurrentMonth = month.year == now.year && month.month == now.month;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Mes anterior',
+                icon: const Icon(Icons.chevron_left_rounded),
+                onPressed: () =>
+                    onMonthChanged(DateTime(month.year, month.month - 1)),
+              ),
+              Expanded(
+                child: Column(
+                  children: [
+                    Text(
+                      _capitalize(DateFormat('MMMM y', 'es').format(month)),
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.ink),
+                    ),
+                    Text(
+                      trainedThisMonth == 1
+                          ? '1 día entrenado'
+                          : '$trainedThisMonth días entrenados',
+                      style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Mes siguiente',
+                icon: const Icon(Icons.chevron_right_rounded),
+                onPressed: isCurrentMonth
+                    ? null
+                    : () => onMonthChanged(DateTime(month.year, month.month + 1)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: _letters
+                .map((l) => Expanded(
+                      child: Center(
+                        child: Text(l,
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.faint)),
+                      ),
+                    ))
+                .toList(),
+          ),
+          const SizedBox(height: 4),
+          GridView.count(
+            crossAxisCount: 7,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            childAspectRatio: 1.1,
+            children: [
+              for (var i = 0; i < leading; i++) const SizedBox.shrink(),
+              for (var d = 1; d <= daysInMonth; d++)
+                _dayCell(DateTime(month.year, month.month, d), today),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dayCell(DateTime day, DateTime today) {
+    final count = countsByDay[day] ?? 0;
+    final trained = count > 0;
+    final isSelected = selected == day;
+    final isToday = day == today;
+    final future = day.isAfter(today);
+    return InkWell(
+      customBorder: const CircleBorder(),
+      onTap: future ? null : () => onDayTap(day),
+      child: Center(
+        child: Container(
+          width: 34,
+          height: 34,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isSelected
+                ? AppColors.brand
+                : trained
+                    ? AppColors.brandSoft
+                    : null,
+            border: isToday && !isSelected
+                ? Border.all(color: AppColors.brand, width: 1.4)
+                : null,
+          ),
+          child: Text(
+            '${day.day}',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: trained || isToday ? FontWeight.w800 : FontWeight.w500,
+              color: isSelected
+                  ? Colors.white
+                  : future
+                      ? AppColors.faint
+                      : trained
+                          ? AppColors.brandDark
+                          : AppColors.ink,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -280,26 +517,21 @@ class _SessionCard extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                           color: AppColors.ink)),
                   const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Text(startStr,
-                          style: TextStyle(
-                              fontSize: 12, color: AppColors.muted)),
-                      if (durationStr.isNotEmpty) ...[
-                        Text('  ·  ',
-                            style: TextStyle(color: AppColors.faint)),
-                        Text(durationStr,
-                            style: TextStyle(
-                                fontSize: 12, color: AppColors.muted)),
-                      ],
-                      if (seriesCount > 0) ...[
-                        Text('  ·  ',
-                            style: TextStyle(color: AppColors.faint)),
-                        Text('$seriesCount series',
-                            style: TextStyle(
-                                fontSize: 12, color: AppColors.muted)),
-                      ],
-                    ],
+                  Text(
+                    [
+                      startStr,
+                      if (durationStr.isNotEmpty) durationStr,
+                      if (seriesCount > 0) '$seriesCount series',
+                    ].join('  ·  '),
+                    style: TextStyle(fontSize: 12, color: AppColors.muted),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _exercisesSummary(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12.5, color: AppColors.ink, height: 1.3),
                   ),
                   if (session.syncState == SessionSyncState.pending ||
                       session.syncState == SessionSyncState.failed)
@@ -353,6 +585,17 @@ class _SessionCard extends StatelessWidget {
     );
   }
 
+  /// Ejercicios que de verdad se hicieron (con al menos una serie).
+  String _exercisesSummary() {
+    final done = session.exercises
+        .where((e) => e.doneSeries > 0)
+        .map((e) => e.exerciseName)
+        .toList();
+    if (done.isEmpty) return 'Sin series registradas';
+    final shown = done.take(3).join(' · ');
+    return done.length > 3 ? '$shown · +${done.length - 3}' : shown;
+  }
+
   String _fmtDateTime(DateTime d) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -361,7 +604,8 @@ class _SessionCard extends StatelessWidget {
     final time = DateFormat('HH:mm').format(d);
     if (day == today) return 'Hoy $time';
     if (day == yesterday) return 'Ayer $time';
-    return '${DateFormat('d MMM', 'es').format(d)} $time';
+    // Ej: "jue 4 dic 18:00"
+    return '${DateFormat('EEE d MMM', 'es').format(d)} $time';
   }
 
   String _fmtDuration(Duration d) {
@@ -542,15 +786,7 @@ class _ExerciseSection extends StatelessWidget {
         children: [
           Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.asset(
-                  'assets/exercises/${exercise.pose}.png',
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
-                ),
-              ),
+              ExerciseImage(pose: exercise.pose, width: 40, height: 40, radius: 10),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

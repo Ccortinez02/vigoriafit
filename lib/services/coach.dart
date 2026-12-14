@@ -4,6 +4,7 @@ import '../data/workouts.dart';
 import '../models/profile.dart';
 import '../models/week_plan.dart';
 import 'store.dart';
+import 'week_planner.dart';
 
 /// Coach de vida saludable de VigoriaFit.
 ///
@@ -65,7 +66,15 @@ class Coach {
     }
     // Rutina / ejercicio
     if (_any(q, ['rutina', 'entren', 'ejercicio', 'que hago hoy', 'workout'])) {
-      final w = Workouts.todayFor(p);
+      final plan = s.weekPlan;
+      final today = plan != null && !WeekPlanner.isOutdated(plan, p)
+          ? plan.today
+          : null;
+      if (today != null && today.isRest) {
+        return 'Según tu plan, hoy toca descanso 🧘. Camina 20-30 min o estira; '
+            'recuperarte también es parte del progreso.';
+      }
+      final w = today?.workout ?? Workouts.todayFor(p);
       return 'Hoy te recomiendo: "${w.title}" (${w.minutes} min, ${w.focus}). '
           'Ábrela en la pestaña Entreno y ve marcando. ¡A darle! 🔥';
     }
@@ -94,33 +103,9 @@ class Coach {
         '"¿qué suplemento me sirve?", "¿cuánta proteína necesito?" o "¿qué rutina hago?".';
   }
 
-  /// Genera un plan semanal (7 días) por reglas. Usa [CoachService] para plan con IA.
-  static Future<WeekPlan> generateWeekPlan() async => _ruleWeekPlan();
-
-  /// Plan de respaldo (sin IA): alterna enfoques usando el catálogo local.
-  static WeekPlan _ruleWeekPlan() {
-    final p = AppStore.instance.profile;
-    const dayNames = [
-      'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'
-    ];
-    final focuses = p.hasGym
-        ? ['Tren superior', 'Cardio', 'Tren inferior', 'Descanso activo',
-            'Full body', 'Core', 'Descanso']
-        : ['Full body', 'HIIT', 'Movilidad', 'Descanso activo', 'Full body',
-            'Core', 'Descanso'];
-    final days = List.generate(7, (i) {
-      final rest = focuses[i].toLowerCase().contains('descanso');
-      return DayPlan(
-        dayNames[i],
-        focuses[i],
-        rest
-            ? 'Camina o estira suave, tu cuerpo también necesita recuperarse.'
-            : 'Sigue la rutina sugerida en la pestaña Entreno para hoy.',
-        'Prioriza proteína (~${p.proteinGrams} g) y verduras en tus comidas.',
-      );
-    });
-    return WeekPlan(DateTime.now(), days);
-  }
+  /// Genera el plan semanal respetando los días por semana del perfil.
+  static Future<WeekPlan> generateWeekPlan() async =>
+      WeekPlanner.build(AppStore.instance.profile);
 
   static String _help() =>
       'Soy tu coach 💪. Pregúntame cosas como:\n'

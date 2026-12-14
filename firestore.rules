@@ -12,7 +12,7 @@ service cloud.firestore {
     function validBasic(d) {
       return d.keys().hasAll(['name','goal','level','daysPerWeek','hasGym','onboarded','createdAt','updatedAt'])
         && d.keys().hasOnly(['name','goal','level','daysPerWeek','hasGym','onboarded','createdAt','updatedAt'])
-        && text(d.name,120) && d.goal is int && d.goal >= 0 && d.goal <= 3
+        && text(d.name,120) && d.goal is int && d.goal >= 0 && d.goal <= 4
         && d.level is int && d.level >= 0 && d.level <= 2
         && d.daysPerWeek is int && d.daysPerWeek >= 1 && d.daysPerWeek <= 7
         && d.hasGym is bool && d.onboarded is bool

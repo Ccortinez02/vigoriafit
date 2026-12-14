@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../core/theme.dart';
+import '../widgets/exercise_image.dart';
 import '../data/workouts.dart';
 import '../models/assignment.dart';
 import '../models/workout.dart';
@@ -55,21 +56,10 @@ class _MemberProfilePageState extends State<MemberProfilePage> {
           _loading = false;
         });
       }
-    } on FirebaseException catch (e) {
-      debugPrint('[MemberProfilePage] FirebaseException: ${e.code} — ${e.message}');
-      if (mounted) {
-        setState(() {
-          _error = e.code == 'permission-denied'
-              ? 'No tienes permiso para ver estos registros.'
-              : 'No pudimos cargar los entrenamientos. Inténtalo nuevamente.';
-          _loading = false;
-        });
-      }
     } catch (e) {
-      debugPrint('[MemberProfilePage] Error inesperado: $e');
       if (mounted) {
         setState(() {
-          _error = 'No pudimos cargar los entrenamientos. Inténtalo nuevamente.';
+          _error = 'No se pudieron cargar los entrenamientos';
           _loading = false;
         });
       }
@@ -542,20 +532,7 @@ class _MemberProfilePageState extends State<MemberProfilePage> {
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.asset(
-              'assets/exercises/${ex.pose}.png',
-              width: 32,
-              height: 32,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const Icon(
-                Icons.fitness_center_rounded,
-                size: 20,
-                color: AppColors.brand,
-              ),
-            ),
-          ),
+          ExerciseImage(pose: ex.pose, width: 32, height: 32, radius: 8),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -608,20 +585,7 @@ class _MemberProfilePageState extends State<MemberProfilePage> {
           // Fila: imagen | nombre del ejercicio | "X series" a la derecha
           Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.asset(
-                  'assets/exercises/${ex.pose}.png',
-                  width: 32,
-                  height: 32,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.fitness_center_rounded,
-                    size: 20,
-                    color: AppColors.brand,
-                  ),
-                ),
-              ),
+              ExerciseImage(pose: ex.pose, width: 32, height: 32, radius: 8),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
