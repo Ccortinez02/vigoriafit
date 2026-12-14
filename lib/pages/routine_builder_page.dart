@@ -276,7 +276,8 @@ class _RoutineBuilderPageState extends State<RoutineBuilderPage> {
                     : ReorderableListView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                         itemCount: _exercises.length,
-                        onReorderItem: (from, to) => setState(() {
+                        onReorder: (from, to) => setState(() {
+                          if (to > from) to--;
                           final e = _exercises.removeAt(from);
                           _exercises.insert(to, e);
                           _dirty = true;
